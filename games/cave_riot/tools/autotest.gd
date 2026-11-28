@@ -12,7 +12,7 @@ var stucks := []
 var max_ms := 0.0
 var sum_ms := 0.0
 var sum_logic := 0.0
-var shot_frames := [200, 450, 700, 950, 1150, 1350, 1600]
+var shot_frames := [200, 450, 700, 950, 1150, 1350]
 
 func _init() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -26,6 +26,8 @@ func _init() -> void:
 func _tick() -> void:
 	if game.player == null: return
 	f += 1
+	if f == 1 and args.get("gfx", "1") == "0":
+		game.lighting.set_on(false)
 	var p = game.player
 	var ms := Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
 	sum_ms += ms; max_ms = maxf(max_ms, ms); sum_logic += game.logic_ms

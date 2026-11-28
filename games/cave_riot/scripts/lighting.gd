@@ -1,0 +1,281 @@
+extends Node2D
+# 어둠과 빛: 동굴을 어둡게 하고 불·용암·전기·헤드램프·폭발만 밝힌다
+# 1) 작은 화면 두 장(SubViewport)에 "스스로 빛나는 칸"(불·용암·타는 칸·전기)을 뽑아 번지게 그린다 (가까운 빛 / 넓은 빛)
+# 2) 곱하기 덮개: 어두운 바탕빛 + 번진 빛 + 점 빛(폭발·총구·불꽃 무리·적 총알) + 헤드램프(벽에 가려 그림자 짐)
+# 3) 더하기 덮개: 빛나는 것 둘레가 은은하게 번쩍이는 번짐(블룸)
+# L 키로 켜고 끔. 엔진은 고치지 않음(엔진이 그린 화면 그림을 그대로 읽음)
+
+const MAX_LIGHTS := 32
+
+const EXTRACT := """
+float emis(vec3 c) {
+	float fire = step(0.7, c.r) * step(c.b, 0.42) * step(0.25, c.g) * step(c.g, 0.97);
+	float elec = step(0.85, min(c.r, min(c.g, c.b)));
+	return fire + elec;
+}
+vec3 emis_col(vec3 c) {
+	float fire = step(0.7, c.r) * step(c.b, 0.42) * step(0.25, c.g) * step(c.g, 0.97);
+	float elec = step(0.85, min(c.r, min(c.g, c.b)));
+	return c * fire + vec3(0.55, 0.75, 1.0) * elec;
+}
+"""
+
+const BLUR_SHADER := """
+shader_type canvas_item;
+uniform int taps = 3;
+uniform float spread = 1.0;
+""" + EXTRACT + """
+void fragment() {
+	vec3 acc = vec3(0.0);
+	float n = 0.0;
+	for (int y = -taps; y <= taps; y++) {
+		for (int x = -taps; x <= taps; x++) {
+			vec2 o = vec2(float(x), float(y));
+			float w = exp(-dot(o, o) / float(taps * taps + 1));
+			acc += emis_col(texture(TEXTURE, UV + o * TEXTURE_PIXEL_SIZE * spread).rgb) * w;
+			n += w;
+		}
+	}
+	COLOR = vec4(acc / n, 1.0);
+}
+"""
+
+const MUL_SHADER := """
+shader_type canvas_item;
+render_mode blend_mul;
+uniform sampler2D sim_tex : filter_nearest;
+uniform sampler2D glow_near : filter_linear;
+uniform sampler2D glow_wide : filter_linear;
+uniform vec2 view_pos;
+uniform vec2 view_size;
+uniform float ambient = 0.42;
+uniform float air_ambient = 0.4;
+uniform vec4 lights[32];
+uniform vec4 light_cols[32];
+uniform int n_lights = 0;
+uniform vec2 lamp_pos;
+uniform vec2 lamp_dir = vec2(1.0, 0.0);
+uniform float lamp_on = 1.0;
+uniform vec3 air_col = vec3(0.055, 0.059, 0.086);
+
+float solid_at(vec2 cell) {
+	vec3 c = texture(sim_tex, (cell - view_pos) / view_size).rgb;
+	return step(0.03, distance(c, air_col));
+}
+
+void fragment() {
+	vec2 cell = view_pos + UV * view_size;
+	vec3 here = texture(sim_tex, UV).rgb;
+	float is_air = 1.0 - step(0.03, distance(here, air_col));
+	vec3 L = vec3(mix(ambient, air_ambient, is_air));
+	L += texture(glow_near, UV).rgb * 2.2 + texture(glow_wide, UV).rgb * 3.5;
+	for (int i = 0; i < n_lights; i++) {
+		vec4 l = lights[i];
+		float d = distance(cell, l.xy);
+		float f = clamp(1.0 - d / l.z, 0.0, 1.0);
+		L += light_cols[i].rgb * f * f * l.w;
+	}
+	// 헤드램프: 부채꼴 + 몸 둘레. 벽을 지나면 3~4칸 안에서 꺼진다
+	if (lamp_on > 0.5) {
+		vec2 v = cell - lamp_pos;
+		float d = length(v);
+		float cone = smoothstep(0.80, 0.96, dot(v / max(d, 0.001), lamp_dir)) * clamp(1.0 - d / 220.0, 0.0, 1.0);
+		float near = clamp(1.0 - d / 28.0, 0.0, 1.0) * 0.45;
+		float lit = max(cone * 0.95, near);
+		if (lit > 0.01) {
+			float block = 0.0;
+			for (int s = 1; s <= 14; s++) {
+				vec2 p = lamp_pos + v * (float(s) / 15.0);
+				block += solid_at(p) * (d / 15.0);
+			}
+			lit *= clamp(1.0 - block / 4.0, 0.0, 1.0);
+			L += vec3(1.0, 0.95, 0.8) * lit;
+		}
+	}
+	COLOR = vec4(min(L, vec3(1.0)), 1.0);
+}
+"""
+
+# 지형 그림: 엔진이 칸마다 흔든 밝기(자글거림)를 같은 물질끼리 고르게 펴고, 큰 결 무늬와 윗면 밝음·아랫면 그늘을 넣는다
+const TERRAIN_SHADER := """
+shader_type canvas_item;
+uniform vec2 view_pos;
+uniform vec2 view_size;
+uniform vec3 air_col = vec3(0.055, 0.059, 0.086);
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float airy(vec3 c) { return 1.0 - step(0.03, distance(c, air_col)); }
+void fragment() {
+	vec2 px = TEXTURE_PIXEL_SIZE;
+	vec3 c = texture(TEXTURE, UV).rgb;
+	vec2 cell = view_pos + UV * view_size;
+	if (airy(c) > 0.5) {
+		// 빈 곳: 아주 어두운 뒷벽 무늬
+		float n = vnoise(cell / 26.0) * 0.6 + vnoise(cell / 8.0) * 0.4;
+		COLOR = vec4(air_col * (0.75 + 0.55 * n), 1.0);
+	} else {
+		float hot = step(0.7, c.r) * step(c.b, 0.42) * step(0.25, c.g) * step(c.g, 0.97);
+		vec3 acc = c; float w = 1.0;
+		for (int y = -2; y <= 2; y++) {
+			for (int x = -2; x <= 2; x++) {
+				if (x == 0 && y == 0) continue;
+				vec3 s = texture(TEXTURE, UV + vec2(float(x), float(y)) * px).rgb;
+				float ok = step(distance(s, c), 0.17) * (1.0 - airy(s));
+				acc += s * ok; w += ok;
+			}
+		}
+		vec3 base = acc / w;
+		float n = vnoise(cell / 10.0) * 0.5 + vnoise(cell / 3.5) * 0.3 + vnoise(cell / 30.0) * 0.2;
+		base *= 0.86 + n * 0.28;
+		float up1 = airy(texture(TEXTURE, UV - vec2(0.0, px.y)).rgb);
+		float up2 = airy(texture(TEXTURE, UV - vec2(0.0, px.y * 2.0)).rgb);
+		float dn1 = airy(texture(TEXTURE, UV + vec2(0.0, px.y)).rgb);
+		float sd = max(airy(texture(TEXTURE, UV - vec2(px.x, 0.0)).rgb), airy(texture(TEXTURE, UV + vec2(px.x, 0.0)).rgb));
+		base *= 1.0 + up1 * 0.28 + up2 * 0.1;
+		base *= 1.0 - dn1 * 0.3 - sd * 0.1;
+		COLOR = vec4(mix(base, c, hot), 1.0);
+	}
+}
+"""
+
+const ADD_SHADER := """
+shader_type canvas_item;
+render_mode blend_add;
+uniform sampler2D glow_near : filter_linear;
+uniform sampler2D glow_wide : filter_linear;
+uniform float strength = 1.0;
+void fragment() {
+	vec3 g = texture(glow_near, UV).rgb * 0.30 + texture(glow_wide, UV).rgb * 0.45;
+	COLOR = vec4(g * strength, 1.0);
+}
+"""
+
+var game
+var near_vp: SubViewport
+var wide_vp: SubViewport
+var near_rect: TextureRect
+var wide_rect: TextureRect
+var mul_rect: ColorRect
+var add_rect: ColorRect
+var mul_mat: ShaderMaterial
+var add_mat: ShaderMaterial
+var on := true
+var terrain_mat: ShaderMaterial
+var flashes: Array = []     # [위치, 반지름, 세기, 남은 프레임, 처음 프레임, 색]
+
+func setup(g) -> void:
+	game = g
+	near_vp = _make_vp(3, 1.0)
+	wide_vp = _make_vp(10, 1.6)
+	near_rect = near_vp.get_child(0)
+	wide_rect = wide_vp.get_child(0)
+	mul_mat = ShaderMaterial.new()
+	var sh := Shader.new(); sh.code = MUL_SHADER; mul_mat.shader = sh
+	add_mat = ShaderMaterial.new()
+	var sh2 := Shader.new(); sh2.code = ADD_SHADER; add_mat.shader = sh2
+	mul_rect = ColorRect.new(); mul_rect.material = mul_mat; mul_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_rect = ColorRect.new(); add_rect.material = add_mat; add_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(mul_rect)
+	add_child(add_rect)
+	terrain_mat = ShaderMaterial.new()
+	var sh3 := Shader.new(); sh3.code = TERRAIN_SHADER; terrain_mat.shader = sh3
+	game.sim.material = terrain_mat
+	for m in [mul_mat, add_mat]:
+		m.set_shader_parameter("glow_near", near_vp.get_texture())
+		m.set_shader_parameter("glow_wide", wide_vp.get_texture())
+
+func _make_vp(div: int, spread: float) -> SubViewport:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(64, 64)
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.transparent_bg = false
+	vp.disable_3d = true
+	vp.set_meta("div", div)
+	var tr := TextureRect.new()
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_SCALE
+	tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var m := ShaderMaterial.new()
+	var sh := Shader.new(); sh.code = BLUR_SHADER; m.shader = sh
+	m.set_shader_parameter("taps", 2 if div <= 3 else 3)
+	m.set_shader_parameter("spread", spread * div * 0.5)
+	tr.material = m
+	vp.add_child(tr)
+	add_child(vp)
+	return vp
+
+func flash(pos: Vector2, radius: float, strength: float, frames: int, col := Color(1, 0.75, 0.45)) -> void:
+	flashes.append([pos, radius, strength, frames, frames, col])
+
+func set_on(v: bool) -> void:
+	on = v
+	mul_rect.visible = v
+	add_rect.visible = v
+	game.sim.material = terrain_mat if v else null
+
+# 매 프레임: 그려진 영역을 엔진과 똑같이 잘라 맞추고, 빛 목록을 넘긴다
+func update_view(view: Rect2i) -> void:
+	var sim: SandWorld = game.sim
+	var x0 := maxi(0, view.position.x); var y0 := maxi(0, view.position.y)
+	var x1 := mini(sim.get_width(), view.position.x + view.size.x); var y1 := mini(sim.get_height(), view.position.y + view.size.y)
+	var r := Rect2(x0, y0, maxi(1, x1 - x0), maxi(1, y1 - y0))
+	mul_rect.position = r.position; mul_rect.size = r.size
+	add_rect.position = r.position; add_rect.size = r.size
+	var tex := sim.get_texture()
+	for pair in [[near_vp, near_rect], [wide_vp, wide_rect]]:
+		var vp: SubViewport = pair[0]
+		var div: int = vp.get_meta("div")
+		var want := Vector2i(maxi(8, int(r.size.x) / div), maxi(8, int(r.size.y) / div))
+		if vp.size != want: vp.size = want
+		var tr: TextureRect = pair[1]
+		tr.size = Vector2(want)
+		tr.texture = tex
+	if not on: return
+	terrain_mat.set_shader_parameter("view_pos", r.position)
+	terrain_mat.set_shader_parameter("view_size", r.size)
+	mul_mat.set_shader_parameter("sim_tex", tex)
+	mul_mat.set_shader_parameter("view_pos", r.position)
+	mul_mat.set_shader_parameter("view_size", r.size)
+	var p = game.player
+	mul_mat.set_shader_parameter("lamp_on", 1.0 if p.alive else 0.0)
+	mul_mat.set_shader_parameter("lamp_pos", Vector2(p.x + 3 + p.facing * 2.2, p.y + 1.0))
+	mul_mat.set_shader_parameter("lamp_dir", p.aim)
+	# 점 빛 모으기
+	var L := PackedVector4Array(); var C := PackedVector4Array()
+	var add := func(pos: Vector2, radius: float, strength: float, col: Color) -> void:
+		if L.size() >= MAX_LIGHTS: return
+		if not r.grow(radius).has_point(pos): return
+		L.append(Vector4(pos.x, pos.y, radius, strength)); C.append(Vector4(col.r, col.g, col.b, 1))
+	var keep := []
+	for f in flashes:
+		var t: float = float(f[3]) / float(f[4])
+		add.call(f[0], f[1] * (0.6 + 0.4 * t), f[2] * t, f[5])
+		f[3] -= 1
+		if f[3] > 0: keep.append(f)
+	flashes = keep
+	add.call(stage_exit_center(), 55.0, 0.9, Color(0.4, 0.95, 1.0))
+	# 불꽃 무리는 무게중심 하나로
+	var fsum := Vector2.ZERO; var fn := 0
+	for s in game.shots.list:
+		if s.kind == game.shots.FLAME: fsum += s.pos; fn += 1
+	if fn > 0: add.call(fsum / fn, 30.0 + minf(fn, 60) * 0.8, 0.9, Color(1, 0.55, 0.2))
+	for s in game.shots.list:
+		match s.kind:
+			game.shots.EBULLET: add.call(s.pos, 14.0, 0.7, Color(1, 0.3, 0.2))
+			game.shots.GRENADE: add.call(s.pos, 10.0, 0.5 if (s.life / 6) % 2 == 0 else 0.15, Color(1, 0.25, 0.15))
+			game.shots.BULLET: add.call(s.pos, 8.0, 0.35, Color(1, 0.9, 0.5))
+	for m in game.medkits:
+		add.call(m, 12.0, 0.5, Color(0.5, 1, 0.6))
+	for e in game.enemies:
+		if e.alive and e.burn > 0: add.call(e.center(), 22.0, 0.7, Color(1, 0.55, 0.2))
+	if p.alive and p.burn > 0: add.call(p.center(), 22.0, 0.7, Color(1, 0.55, 0.2))
+	mul_mat.set_shader_parameter("lights", L)
+	mul_mat.set_shader_parameter("light_cols", C)
+	mul_mat.set_shader_parameter("n_lights", L.size())
+
+func stage_exit_center() -> Vector2:
+	var e: Rect2 = game.stage.exit_rect
+	return e.get_center()

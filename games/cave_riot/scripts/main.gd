@@ -1,7 +1,7 @@
 extends Node2D
 # 동굴 난장: 무너지고 타고 터지는 동굴을 달리고 쏘며 출구까지 가는 횡스크롤 액션
 # 조작: A/D 달리기, W·스페이스 점프(물속에서는 헤엄), S 잠수, 마우스 조준, 왼쪽 클릭 사격,
-#       1~4·휠 무기 바꾸기, R 다시 시작, P 멈춤, F3 성능 표시
+#       1~4·휠 무기 바꾸기, R 다시 시작, P 멈춤, F3 성능 표시, G 새 그래픽 켜고 끄기
 # 좌표는 모두 칸 단위. world 노드가 CELL배로 키워 그린다
 
 const CELL := 3.5
@@ -42,6 +42,7 @@ var test_input := {}          # 자동 시험용 가짜 입력 (비어 있으면
 var test_aim := Vector2.ZERO
 var font: Font = preload("res://font.ttf")
 var sfx
+var lighting
 var last_hp := 100.0
 
 func _ready() -> void:
@@ -65,6 +66,8 @@ func _ready() -> void:
 	actors = Node2D.new()
 	world.add_child(actors)
 	world.add_child(shots)
+	lighting = preload("res://scripts/lighting.gd").new()
+	world.add_child(lighting)
 	shots.setup(self)
 	actors.draw.connect(_draw_actors)
 	cam = Camera2D.new()
@@ -78,6 +81,7 @@ func _ready() -> void:
 	layer.add_child(hud)
 	hud.draw.connect(_draw_hud)
 	sim.exploded.connect(_on_exploded)
+	lighting.setup(self)
 	sfx = preload("res://scripts/sfx.gd").new()
 	add_child(sfx)
 	if not OS.has_feature("headless") and DisplayServer.get_name() != "headless":
@@ -113,6 +117,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_R: restart()
 			KEY_P: paused = not paused; sim.running = not paused
 			KEY_F3: show_perf = not show_perf
+			KEY_G: lighting.set_on(not lighting.on); show_msg("새 그래픽 " + ("켬" if lighting.on else "끔"), 1.0)
 			KEY_ESCAPE:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			KEY_1, KEY_2, KEY_3, KEY_4:
@@ -217,6 +222,7 @@ func _game_step(dt: float) -> void:
 	# 화면에 보이는 칸만 그리게 (큰 맵에서 그리기 비용을 1/6로)
 	var tl := (cam.position - vs * 0.5) / CELL
 	sim.view_rect = Rect2i(floori(tl.x) - 8, floori(tl.y) - 8, ceili(vs.x / CELL) + 16, ceili(vs.y / CELL) + 16)
+	lighting.update_view(sim.view_rect)
 	actors.queue_redraw()
 	hud.queue_redraw()
 
@@ -230,6 +236,7 @@ func _fire(gun: Vector2) -> void:
 			var d := a.rotated(randf_range(-0.045, 0.045))
 			shots.add(shots.BULLET, muzzle, d * 9.0, 90, 7.0, 2)
 			sfx.play("mg", -7.0)
+			lighting.flash(muzzle, 26.0, 0.8, 3, Color(1, 0.85, 0.5))
 			shots.spark_burst(muzzle, a, 2, Color(1, 0.9, 0.5), 1.2)
 			shake = maxf(shake, 1.2)
 		1:
@@ -239,6 +246,7 @@ func _fire(gun: Vector2) -> void:
 			shots.spark_burst(muzzle, a, 8, Color(1, 0.85, 0.5), 2.2)
 			player.vx -= a.x * 1.6
 			sfx.play("shotgun", -2.0)
+			lighting.flash(muzzle, 45.0, 1.2, 5, Color(1, 0.85, 0.5))
 			player.vy -= a.y * 1.2
 			shake = maxf(shake, 5.0)
 		2:
@@ -322,6 +330,7 @@ func _on_exploded(x: int, y: int, r: int, p: float) -> void:
 		else:
 			hit_enemy(m, dmg, Vector2(kx, ky))
 	var pd := (player.center() - c).length()
+	lighting.flash(c, r * 7.0 + 20.0, 1.6, 22)
 	var vol := -2.0 - clampf(pd / 400.0, 0.0, 1.0) * 22.0
 	if r >= 9: sfx.play("boom", vol, clampf(14.0 / r, 0.7, 1.3), 40)
 	else: sfx.play("small_boom", vol - 2.0, 1.0, 30)
