@@ -293,7 +293,7 @@ func _env_damage(m: Mover, mult: float) -> void:
 	var hz := m.hazard
 	var dmg := 0.0
 	if hz.get("fire", 0) > 0:
-		m.burn = maxi(m.burn, 100)
+		m.burn = maxi(m.burn, 45 if m is Player else 100)
 	if hz.get("lava", 0) > 0:
 		dmg += 2.2 * hz.lava
 		m.burn = maxi(m.burn, 160)
@@ -304,7 +304,7 @@ func _env_damage(m: Mover, mult: float) -> void:
 		if frame % 6 == 0:
 			var c := m.center()
 			shots.spark(c + Vector2(randf_range(-3, 3), randf_range(-4, 2)), Vector2(randf_range(-0.2, 0.2), -0.6), 14, Color(1, 0.6, 0.15), 1.2)
-		if randf() < 0.04:
+		if not (m is Player) and randf() < 0.04:   # 불붙은 적은 주변에 불을 옮김 (플레이어는 안 옮김: 스스로 불길에 갇히지 않게)
 			var c2 := m.center()
 			sim.ignite(int(c2.x), int(c2.y), 1)
 	if dmg > 0:

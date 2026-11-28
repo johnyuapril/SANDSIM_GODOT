@@ -180,7 +180,24 @@ void fragment() {
 		float dens = fw / 49.0;
 		vec3 gc = fw > 0.0 ? fog / fw : bg;
 		float wisp = 0.7 + 0.6 * vnoise(cell / 5.0 + vec2(TIME * 0.3, -TIME * 0.2));
-		COLOR = vec4(mix(bg, gc * 0.8, clamp(dens * 0.85 * wisp, 0.0, 0.8)), 1.0);
+		vec3 outc = mix(bg, gc * 0.8, clamp(dens * 0.85 * wisp, 0.0, 0.8));
+		// 불꽃: 아래쪽에 타는 칸이 있으면 위로 일렁이는 불길을 그린다 (그림만, 물리는 그대로)
+		float fl = 0.0;
+		for (int k = 1; k <= 12; k++) {
+			float h = float(k);
+			float sway = (vnoise(vec2(cell.x * 0.35, cell.y * 0.25 + TIME * 3.0)) - 0.5) * h * 0.35;
+			vec3 s = texture(TEXTURE, UV + vec2(sway * px.x, h * px.y)).rgb;
+			float hs = step(0.7, s.r) * step(s.b, 0.42) * step(0.25, s.g);
+			fl = max(fl, hs * (1.0 - h / 13.0));
+		}
+		if (fl > 0.0) {
+			float tongue = vnoise(vec2(cell.x * 0.6, cell.y * 0.5 + TIME * 6.0)) * 0.6 + vnoise(vec2(cell.x * 1.7, cell.y * 1.2 + TIME * 9.0)) * 0.4;
+			float f = clamp(fl * 1.5 - (1.0 - tongue) * 0.9, 0.0, 1.0);
+			vec3 fc = mix(vec3(0.75, 0.12, 0.02), vec3(1.0, 0.55, 0.1), smoothstep(0.1, 0.5, f));
+			fc = mix(fc, vec3(1.0, 0.92, 0.55), smoothstep(0.55, 0.9, f));
+			outc = mix(outc, fc, smoothstep(0.05, 0.25, f));
+		}
+		COLOR = vec4(outc, 1.0);
 	} else {
 		float hot = step(0.7, c.r) * step(c.b, 0.42) * step(0.25, c.g) * step(c.g, 0.97);
 		vec3 acc = c; float w = 1.0;
