@@ -124,9 +124,11 @@ public:
 	int get_gas_field_radius() const { return gf_r; }
 	void set_gas_field_keep(float v) { gf_keep = std::max(0.0f, std::min(0.95f, v)); }
 	float get_gas_field_keep() const { return gf_keep; }
-	Ref<ImageTexture> get_fire_field_texture() const { return ftexture; }   // RG8: R = 칸마다 불 바탕, G = 아래·옆 가까이에 있는 가장 센 바탕
+	Ref<ImageTexture> get_fire_field_texture() const { return ftexture; }   // RGBA8: R = 불 바탕, G = 아래·옆 가까운 가장 센 바탕, B = 이 줄 불 덩어리 폭(칸), A = 덩어리 왼쪽 끝에서 거리(칸)
 	void set_fire_field_radius(int v) { ff_r = std::max(0, std::min(16, v)); }
 	int get_fire_field_radius() const { return ff_r; }
+	void set_fire_field_min(float v) { ff_min = std::max(0.0f, std::min(0.95f, v)); }   // 덩어리로 칠 바탕 세기(셰이더 pf_min과 같게)
+	float get_fire_field_min() const { return ff_min; }
 	void set_fire_field_keep(float v) { ff_keep = std::max(0.0f, std::min(0.95f, v)); }
 	float get_fire_field_keep() const { return ff_keep; }
 	Ref<Image> render_image();
@@ -164,6 +166,7 @@ private:
 	Ref<ImageTexture> texture;
 	bool mat_tex_on = false;
 	int ff_id = -1, ff_r = 5;
+	float ff_min = 0.3f;
 	float ff_keep = 0.6f;
 	std::vector<float> ffield;   // 월드 크기, 앞 프레임 값
 	std::vector<uint8_t> fmask, fcol;

@@ -9,23 +9,25 @@ const GH := 180
 const SC := 4.0
 const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발로 흩어짐", "4 물로 일부 끄기", "5 기름 웅덩이",
 	"액체", "6 물 붓기", "7 여러 액체", "8 용암과 물",
-	"연기", "9 모닥불 연기", "10 증기와 독가스"]
+	"연기", "9 모닥불 연기", "10 증기와 독가스",
+	"동굴", "11 횃불·화로·모닥불"]
 const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost"]
 const LIQUIDS := [["water", 0.35], ["oil", 0.1], ["acid", 0.3], ["slime", 0.15], ["blood", 0.1], ["poison", 0.25], ["lava", 0.0]]
 const SLIDERS := [
-	["pf_len", "불길 높이", 2.0, 40.0, 22.0],
-	["pf_taper", "위로 가늘어짐", 0.05, 1.5, 0.35],
-	["pf_min", "작은 불 무시", 0.0, 0.8, 0.3],
-	["pf_shape", "열기 곡선", 0.2, 2.0, 0.7],
-	["pf_lobe", "큰 혀 높낮이", 0.0, 1.0, 0.6],
-	["pf_sway", "몸통 휨", 0.0, 1.0, 0.2],
-	["pf_wiggle", "가장자리 물결", 0.0, 1.0, 0.35],
-	["pf_inner", "속 색 일렁임", 0.0, 0.8, 0.45],
-	["pf_split", "끝 갈라짐", 0.0, 1.5, 0.8],
-	["pf_tsize", "갈라진 혀 폭(칸)", 0.5, 8.0, 2.5],
-	["pf_cut", "가장자리 일렁임", 0.0, 0.6, 0.1],
+	["pf_len", "혀 높이(칸)", 2.0, 40.0, 20.0],
+	["pf_tsize", "혀 자리 폭(칸)", 1.0, 16.0, 7.0],
+	["pf_wide", "넓은 화재 기준 폭(칸)", 4.0, 120.0, 40.0],
+	["pf_width", "혀 밑동 폭", 0.2, 1.2, 0.8],
+	["pf_vary", "혀마다 높이 차이", 0.0, 1.0, 0.55],
+	["pf_bulge", "아래 볼록함", 0.0, 1.0, 0.35],
+	["pf_bed", "몸통 높이", 0.0, 6.0, 2.0],
+	["pf_min", "작은 불 무시", 0.0, 0.8, 0.4],
+	["pf_shape", "작은 불 높이 곡선", 0.2, 2.0, 0.6],
+	["pf_sway", "휨", 0.0, 1.0, 0.25],
+	["pf_cut", "가장자리 일렁임", 0.0, 0.6, 0.18],
+	["pf_inner", "색 경계 맞물림", 0.0, 0.8, 0.25],
 	["pf_sparks", "불티", 0.0, 1.0, 0.5],
-	["pf_rise", "오르는 빠르기", 0.0, 3.0, 1.0],
+	["pf_rise", "움직임 빠르기", 0.0, 3.0, 1.0],
 	["pf_fps", "초당 바뀜", 6.0, 60.0, 24.0],
 	["pf_dots", "한 칸에 점 수", 1.0, 8.0, 4.0],
 	["pl_wave", "물결 세기", 0.0, 2.0, 1.0],
@@ -39,13 +41,18 @@ const SLIDERS := [
 
 const SHADER := """
 shader_type canvas_item;
-#include "res://shaders/pixel_fire.gdshaderinc"
+#include "res://shaders/%FIRE%.gdshaderinc"
+#include "res://shaders/pixel_light.gdshaderinc"
 #include "res://shaders/pixel_liquid.gdshaderinc"
 #include "res://shaders/pixel_smoke.gdshaderinc"
 uniform vec2 view_pos;
 uniform vec2 view_size;
 uniform float on = 1.0;
-uniform float glow = 0.35;
+uniform float sil = 0.0;          // 1이면 불꽃 실루엣만(밝은 회색 바탕에 검은 불꽃)
+uniform float amb = 0.55;        // 불빛 없는 곳 밝기
+uniform float glow = 1.8;        // 불빛 세기
+uniform vec3 glow_col : source_color = vec3(1.0, 0.55, 0.22);
+uniform float backdrop = 1.0;    // 뒤 바위벽(빈 곳 바탕)
 uniform int gas_n = 0;
 uniform int gas_ids[8];
 float gas_at(vec2 uv) {   // 이 칸이 기체인가(엔진 원래 기체 그림을 지우려고)
@@ -61,7 +68,10 @@ void fragment() {
 		vec4 f = pf_flame(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
 		float fire = pf_fire_at(UV);
 		float air = 1.0 - step(0.03, distance(c, air_col));
-		vec3 bg = vec3(0.045, 0.045, 0.07);
+		// 뒤 바위벽: 칸 단위 노이즈로 어두운 돌 무늬(빛을 받아야 보인다)
+		vec2 cellp = floor(view_pos + UV * view_size);
+		float rn = pf_noise(cellp * 0.05) * 0.7 + pf_noise(cellp * 0.15 + 9.0) * 0.3;
+		vec3 bg = mix(vec3(0.045, 0.045, 0.07), mix(vec3(0.13, 0.11, 0.11), vec3(0.21, 0.17, 0.15), step(0.55, rn)), backdrop);
 		vec4 liq = pl_liquid(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg);
 		float gas = gas_at(UV);
 		vec3 base = (air > 0.5 || fire > 0.5 || gas > 0.5) ? bg : c * 0.85;
@@ -70,17 +80,33 @@ void fragment() {
 			vec4 sm = ps_smoke(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
 			base = mix(base, sm.rgb, sm.a);
 		}
-		if (fire > 0.5 && f.a < 0.5) base = pf_c1;   // 혼자 날리는 불 알갱이는 작은 불씨 점
-		if (air < 0.5 && fire < 0.5 && gas < 0.5) base += vec3(1.0, 0.45, 0.12) * pf_glow(UV, TEXTURE_PIXEL_SIZE) * glow;   // 둘레 지형에 약한 주황빛
+		// 불꽃 밖의 불 칸: 타는 연료는 숯불색, 날리는 불 알갱이는 칸 가운데 점 하나(작은 불티)
+		if (fire > 0.5 && f.a < 0.5) {
+			vec2 fc = fract(view_pos + UV * view_size);
+			bool burning = textureLod(pf_mat, UV, 0.0).g > 0.0;
+			if (burning) base = pf_ember;
+			else if (abs(fc.x - 0.5) < 0.25 && abs(fc.y - 0.5) < 0.25) base = pf_c1;
+		}
+		// 불빛: 불 둘레를 넓게 주황으로 밝힌다(지형·뒤 벽·연기 모두)
+		float L = pf_light(UV);
+		base *= amb + glow_col * L * glow;
 		// 불꽃은 빈 곳·기체·타는 칸 위에만(타지 않는 벽·나무는 가리지 않음)
 		bool open = air > 0.5 || gas > 0.5 || fire > 0.5;
 		COLOR = vec4(open ? mix(base, f.rgb, f.a) : base, 1.0);
+		if (sil > 0.5) COLOR = vec4(open && f.a > 0.5 ? vec3(0.0) : vec3(0.82), 1.0);
+		if (sil > 1.5) {   // 디버그: 불 바탕 덩어리 폭(빨강)·왼쪽 끝 거리(초록)·바탕(파랑)
+			vec4 ff = textureLod(pf_field, UV, 0.0);
+			COLOR = vec4(ff.b * 255.0 / 64.0, ff.a * 255.0 / 64.0, ff.r, 1.0);
+		}
 	}
 }
 """
 
 var sim: SandWorld
-var mat: ShaderMaterial
+var mat: ShaderMaterial          # 지금 쓰는 것
+var mats: Array = []             # [이전 불꽃, 새 불꽃(v2)]
+var use_v2 := true
+var sil := false
 var scene_no := 1
 var paused := false
 var help: Label
@@ -96,36 +122,53 @@ func _ready() -> void:
 	add_child(sim)
 	if not sim.is_ready_world():
 		sim.setup()
-	mat = ShaderMaterial.new()
-	var sh := Shader.new(); sh.code = SHADER; mat.shader = sh
+	for fire_inc in ["pixel_fire", "pixel_fire_v2"]:
+		var m := ShaderMaterial.new()
+		var sh := Shader.new(); sh.code = SHADER.replace("%FIRE%", fire_inc); m.shader = sh
+		mats.append(m)
+	mat = mats[1]
 	var air: Color = sim.material_info(sim.material_id("air")).get("color", Color(0.055, 0.059, 0.086))
-	mat.set_shader_parameter("air_col", Vector3(air.r, air.g, air.b))
-	mat.set_shader_parameter("view_pos", Vector2.ZERO)
-	mat.set_shader_parameter("view_size", Vector2(GW, GH))
+	P("air_col", Vector3(air.r, air.g, air.b))
+	P("view_pos", Vector2.ZERO)
+	P("view_size", Vector2(GW, GH))
 	sim.material = mat
 	sim.material_texture_on = true
-	mat.set_shader_parameter("pf_fire_id", sim.material_id("fire"))
+	P("pf_fire_id", sim.material_id("fire"))
 	sim.fire_field_id = sim.material_id("fire")
+	sim.fire_field_min = 0.4
 	var ids := PackedInt32Array(); var cols := PackedVector3Array(); var clr := PackedFloat32Array()
 	for l in LIQUIDS:
 		var id: int = sim.material_id(l[0])
 		var col: Color = sim.material_info(id).get("color", Color.WHITE)
 		ids.append(id); cols.append(Vector3(col.r, col.g, col.b)); clr.append(l[1])
 	while ids.size() < 8: ids.append(-1); cols.append(Vector3.ZERO); clr.append(0.0)
-	mat.set_shader_parameter("pl_n", LIQUIDS.size())
-	mat.set_shader_parameter("pl_ids", ids)
-	mat.set_shader_parameter("pl_cols", cols)
-	mat.set_shader_parameter("pl_clear", clr)
-	mat.set_shader_parameter("pl_lava_id", sim.material_id("lava"))
+	P("pl_n", LIQUIDS.size())
+	P("pl_ids", ids)
+	P("pl_cols", cols)
+	P("pl_clear", clr)
+	P("pl_lava_id", sim.material_id("lava"))
 	var gids := PackedInt32Array(); var gcols := PackedVector3Array()
 	for gname in GASES:
 		var gid: int = sim.material_id(gname)
 		var gc: Color = sim.material_info(gid).get("color", Color.GRAY) if gid >= 0 else Color.GRAY
 		gids.append(gid); gcols.append(Vector3(gc.r, gc.g, gc.b))
-	mat.set_shader_parameter("gas_n", GASES.size())
-	mat.set_shader_parameter("gas_ids", gids)
+	P("gas_n", GASES.size())
+	P("gas_ids", gids)
 	_build_ui()
 	load_scene(1)
+
+# 두 재질(이전·새 불꽃) 모두에 같은 값을 넣는다
+func P(name: String, v) -> void:
+	for m in mats: m.set_shader_parameter(name, v)
+
+func _swap_fire() -> void:
+	use_v2 = not use_v2
+	mat = mats[1 if use_v2 else 0]
+	sim.material = mat
+	_help()
+
+func _help() -> void:
+	help.text = "불꽃: %s (V로 바꾸기) · B: 실루엣만 %s\n왼쪽 클릭: 불 · 오른쪽 클릭: 물\nE: 폭발 · R: 다시 · 스페이스: 멈춤" % ["새 판(v2)" if use_v2 else "이전 판", "켜짐" if sil else "꺼짐"]
 
 func _build_ui() -> void:
 	var ui := CanvasLayer.new(); add_child(ui)
@@ -152,24 +195,29 @@ func _build_ui() -> void:
 		sl.min_value = s[2]; sl.max_value = s[3]; sl.step = 0.01; sl.value = s[4]
 		sl.custom_minimum_size = Vector2(300, 18)
 		var upd := func(v: float) -> void:
-			mat.set_shader_parameter(s[0], v)
+			P(s[0], v)
+			if s[0] == "pf_min": sim.fire_field_min = v
 			lab.text = "%s: %.2f" % [s[1], v]
 		sl.value_changed.connect(upd)
 		upd.call(s[4])
 		box.add_child(sl)
 	help = Label.new()
-	help.text = "왼쪽 클릭: 불 · 오른쪽 클릭: 물\nE: 폭발 · R: 다시 · 스페이스: 멈춤"
+	_help()
 	box.add_child(help)
 
 func _set_on(v: bool) -> void:
 	on = v
-	mat.set_shader_parameter("on", 1.0 if v else 0.0)
+	P("on", 1.0 if v else 0.0)
 
 func M(n: String) -> int: return sim.material_id(n)
 func box(x0: int, y0: int, x1: int, y1: int, m: String) -> void: sim.fill_rect(x0, y0, x1, y1, M(m))
 
+var keepers: Array = []   # [x0, y0, x1, y1]: 계속 타도록 나무를 채우고 불을 붙이는 자리
+
 func load_scene(n: int) -> void:
 	scene_no = n
+	keepers = []
+	P("amb", 0.32 if n == 11 else 0.55)
 	sim.clear()
 	box(0, GH - 14, GW - 1, GH - 1, "rock")
 	box(0, 0, 3, GH - 1, "rock")
@@ -238,6 +286,20 @@ func load_scene(n: int) -> void:
 				box(x + 4, g - 14, x + 20, g - 9, "wood")
 				box(x + 2, g - 16, x + 22, g - 15, "oil")
 				sim.ignite(x + 12, g - 16, 4)
+		11: # 동굴 불빛: 왼쪽 화로, 가운데 벽 횃불, 오른쪽 돌 둘레 모닥불. 연료를 계속 채워 꺼지지 않음
+			box(50, g - 24, 51, g - 17, "rock"); box(69, g - 24, 70, g - 17, "rock")
+			box(50, g - 18, 70, g - 16, "rock")
+			box(53, g - 15, 54, g, "rock"); box(66, g - 15, 67, g, "rock")
+			keepers.append([52, g - 21, 68, g - 19])
+			box(158, g - 66, 162, g - 64, "rock")
+			box(159, g - 80, 161, g - 67, "rock")
+			keepers.append([158, g - 84, 162, g - 81])
+			box(232, g - 4, 239, g, "rock"); box(261, g - 4, 268, g, "rock")
+			keepers.append([240, g - 5, 260, g - 1])
+			box(110, g - 7, 128, g, "rock"); box(185, g - 5, 196, g, "rock"); box(290, g - 10, 315, g, "rock")
+			for k in keepers:
+				box(k[0], k[1], k[2], k[3], "wood")
+				sim.ignite((k[0] + k[2]) / 2, k[1], 2)
 		10: # 증기와 독가스: 왼쪽은 용암에 물이 떨어져 증기, 오른쪽은 독가스 덩어리
 			box(30, g - 10, 130, g, "lava")
 			box(60, 30, 100, 45, "water")
@@ -249,10 +311,17 @@ func _cell_at_mouse() -> Vector2i:
 	return Vector2i(int(p.x), int(p.y))
 
 func _physics_process(_dt: float) -> void:
+	if keepers.size() > 0 and Engine.get_physics_frames() % 20 == 0:
+		var wood := M("wood")
+		for k in keepers:
+			for y in range(k[1], k[3] + 1):
+				for x in range(k[0], k[2] + 1):
+					if sim.get_cell(x, y) != wood: sim.set_cell(x, y, wood)
+			sim.ignite((k[0] + k[2]) / 2, k[1], 2)
 	var mt := sim.get_material_texture()
-	mat.set_shader_parameter("pf_mat", mt)
-	mat.set_shader_parameter("pf_field", sim.get_fire_field_texture())
-	mat.set_shader_parameter("ps_field", sim.get_gas_field_texture())
+	P("pf_mat", mt)
+	P("pf_field", sim.get_fire_field_texture())
+	P("ps_field", sim.get_gas_field_texture())
 	var c := _cell_at_mouse()
 	var inside := c.x >= 0 and c.y >= 0 and c.x < GW and c.y < GH
 	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): sim.ignite(c.x, c.y, 3)
@@ -263,8 +332,12 @@ func _unhandled_input(ev: InputEvent) -> void:
 		match ev.keycode:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9: load_scene(ev.keycode - KEY_0)
 			KEY_0: load_scene(10)
+			KEY_MINUS: load_scene(11)
 			KEY_R: load_scene(scene_no)
 			KEY_G: _set_on(not on)
+			KEY_V: _swap_fire()
+			KEY_B:
+				sil = not sil; P("sil", 1.0 if sil else 0.0); _help()
 			KEY_SPACE: paused = not paused; sim.running = not paused
 			KEY_E:
 				var c := _cell_at_mouse(); sim.explode(c.x, c.y, 8, 5)

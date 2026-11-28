@@ -1,4 +1,4 @@
-// 도트 불꽃 v2 (공용): 물리 격자는 그대로, 불꽃만 칸당 pf_dots×pf_dots 점으로 세밀하게 그린다.
+// 도트 불꽃 (공용, 이전 판: 침식으로 가늘어지는 한 덩어리 — 비교용으로 보존. 새 판은 pixel_fire_v2): 물리 격자는 그대로, 불꽃만 칸당 pf_dots×pf_dots 점으로 세밀하게 그린다.
 // 불꽃 그림(스프라이트)은 쓰지 않는다. 엔진의 물질 그림(SandWorld.get_material_texture)을 읽는다.
 //  1) 불 바탕(엔진의 get_fire_field_texture): 불·타는 칸을 가로로 넓게 모은 값. 가까운 불은 한 덩어리로 합쳐지고
 //     멀면 나뉜다. 앞 프레임 값과 섞여 있어서 모양이 프레임마다 튀지 않고 이어진다
@@ -43,7 +43,7 @@ float pf_noise(vec2 p) {
 	return mix(mix(pf_hash(i), pf_hash(i + vec2(1.0, 0.0)), f.x), mix(pf_hash(i + vec2(0.0, 1.0)), pf_hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 uniform sampler2D pf_mat : filter_nearest;    // R = 물질 번호, G = 타는 세기, B = 수명
-uniform sampler2D pf_field : filter_linear;   // 불 바탕(SandWorld.get_fire_field_texture): R = 바탕, G = 아래·옆 가까운 가장 센 바탕
+uniform sampler2D pf_field : filter_linear_mipmap;   // 불 바탕(SandWorld.get_fire_field_texture): R = 바탕, G = 아래·옆 가까운 가장 센 바탕
 uniform int pf_fire_id = -1;
 float pf_fire_at(vec2 uv) {
 	vec4 m = textureLod(pf_mat, uv, 0.0);

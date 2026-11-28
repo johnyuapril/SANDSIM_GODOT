@@ -1,0 +1,145 @@
+// 도트 불꽃 v2 (공용, 혀 생성 방식): 물리 격자는 그대로, 불꽃만 칸당 pf_dots×pf_dots 점으로 세밀하게 그린다.
+// 불꽃 그림(스프라이트)은 쓰지 않는다. 엔진의 물질 그림(SandWorld.get_material_texture)을 읽는다.
+//  1) 불 바탕(엔진의 get_fire_field_texture): 불·타는 칸을 가로로 넓게 모은 값. 가까운 불은 한 덩어리로 합쳐지고
+//     멀면 나뉜다. 앞 프레임 값과 섞여 있어서 모양이 프레임마다 튀지 않고 이어진다
+//  2) 실루엣: 엔진이 알려 주는 불 덩어리(줄마다 이어진 폭)를 혀 자리로 나누고, 자리마다 눈물방울 혀 하나를 세운다.
+//     작은 불 = 가늘고 높은 혀 한두 개, 넓은 화재 = 두꺼운 몸통 + 가운데가 높은 여러 혀.
+//     혀 높이 = 그 아래 불 바탕 세기(넓고 센 불일수록 높다) × 시간에 따라 오르내림. 옆 혀와 겹치면 합쳐지고,
+//     바닥 불이 혀 사이를 낮게 이어 한 덩어리가 된다
+//     - 뿌리: 바탕에 붙어 안정 / 몸통: 위로 갈수록 휨 / 끝: 뾰족하게 가늘어지고 위로 불티
+//     - 소멸: 끝 위쪽에서 떨어져 나간 조각이 작은 불티로 올라감
+//  3) 픽셀아트: 점 격자에 맞추고, 6색 제한, 색은 혀 안쪽 깊이로(겉 붉은 테 → 속 노란 심, 눈물방울 겹침)
+// 쓰는 셰이더에서: #include 하고 pf_mat(물질 그림)·pf_field(불 바탕)·pf_fire_id를 넘긴 뒤
+// pf_flame(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME) → vec4 (rgb = 색, a = 1이면 불꽃)
+// 반복문 안에서 읽으므로 texture() 대신 textureLod(…, 0.0) — Windows(ANGLE/D3D)에서 셰이더가 실패하지 않게
+// pf_fire_at(UV): 그 칸이 불인지. 불빛은 pixel_light.gdshaderinc(pf_light)
+// pixel_fire.gdshaderinc(이전 판)와 이름이 같아서 둘 중 하나만 include 한다
+
+uniform float pf_len : hint_range(2.0, 40.0) = 20.0;      // 센 불의 혀 높이(칸)
+uniform float pf_min : hint_range(0.0, 0.8) = 0.4;        // 이보다 옅은 불 바탕은 불길을 세우지 않음(혼자 날리는 알갱이)
+uniform float pf_shape : hint_range(0.2, 2.0) = 0.6;      // 바탕 세기 → 혀 높이 곡선(작을수록 작은 불도 높게)
+uniform float pf_tsize : hint_range(1.0, 16.0) = 7.0;     // 혀 하나 자리 폭(칸): 덩어리 폭 / 이 값 = 혀 개수
+uniform float pf_wide : hint_range(4.0, 120.0) = 40.0;    // 이 폭(칸) 이상이면 넓은 화재(가장 높고 둥근 지붕 모양)
+uniform float pf_width : hint_range(0.2, 1.2) = 0.8;     // 혀 밑동 반폭(자리 폭에 대한 비율)
+uniform float pf_vary : hint_range(0.0, 1.0) = 0.55;      // 혀마다 높이 차이(시간에 따라 오르내림)
+uniform float pf_bulge : hint_range(0.0, 1.0) = 0.35;     // 혀 아래쪽 볼록함(눈물방울)
+uniform float pf_bed : hint_range(0.0, 6.0) = 2.0;        // 혀 사이를 잇는 몸통 높이(칸, 넓은 불일수록 두껍게)
+uniform float pf_sway : hint_range(0.0, 1.0) = 0.25;      // 혀가 휘는 정도
+uniform float pf_cut : hint_range(0.0, 0.6) = 0.18;       // 가장자리 일렁임
+uniform float pf_inner : hint_range(0.0, 0.8) = 0.25;     // 색 경계 맞물림
+uniform float pf_sparks : hint_range(0.0, 1.0) = 0.5;     // 끝에서 올라가는 불티 양
+uniform float pf_rise : hint_range(0.0, 3.0) = 1.0;       // 움직임 빠르기
+uniform float pf_fps : hint_range(6.0, 60.0) = 24.0;      // 초당 바뀌는 횟수
+uniform float pf_dots : hint_range(1.0, 8.0) = 4.0;       // 한 칸에 점 수(가로·세로)
+uniform vec3 pf_band = vec3(0.10, 0.22, 0.40);            // 색 단계: c0|c1, c1|c2, c2|c3 (겉 붉은 테는 얇게)
+uniform vec2 pf_band2 = vec2(0.58, 0.76);                 //          c3|c4, c4|c5
+uniform vec3 pf_c0 : source_color = vec3(0.62, 0.12, 0.06);   // 겉 테·끝
+uniform vec3 pf_c1 : source_color = vec3(0.86, 0.26, 0.06);
+uniform vec3 pf_c2 : source_color = vec3(0.98, 0.45, 0.08);
+uniform vec3 pf_c3 : source_color = vec3(1.0, 0.64, 0.14);
+uniform vec3 pf_c4 : source_color = vec3(1.0, 0.82, 0.32);
+uniform vec3 pf_c5 : source_color = vec3(1.0, 0.96, 0.74);    // 속
+uniform vec3 pf_ember : source_color = vec3(0.55, 0.12, 0.04); // 타는 칸 바탕(숯불)
+
+float pf_hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float pf_noise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(pf_hash(i), pf_hash(i + vec2(1.0, 0.0)), f.x), mix(pf_hash(i + vec2(0.0, 1.0)), pf_hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+uniform sampler2D pf_mat : filter_nearest;    // R = 물질 번호, G = 타는 세기, B = 수명
+uniform sampler2D pf_field : filter_linear_mipmap;   // 불 바탕(SandWorld.get_fire_field_texture): R = 바탕, G = 아래·옆 가까운 가장 센 바탕
+uniform int pf_fire_id = -1;
+float pf_fire_at(vec2 uv) {
+	vec4 m = textureLod(pf_mat, uv, 0.0);
+	return (int(m.r * 255.0 + 0.5) == pf_fire_id || m.g > 0.0) ? 1.0 : 0.0;
+}
+vec3 pf_pal(float h) {
+	vec3 col = pf_c0;
+	if (h > pf_band.x) col = pf_c1;
+	if (h > pf_band.y) col = pf_c2;
+	if (h > pf_band.z) col = pf_c3;
+	if (h > pf_band2.x) col = pf_c4;
+	if (h > pf_band2.y) col = pf_c5;
+	return col;
+}
+// 아래로 한 칸씩 훑어 불 바탕(뿌리)을 찾는다: 뿌리 칸 윗면까지 높이(점 단위로 이어짐), 바탕 세기(뿌리와 그 아래 두 칸 중 큰 값),
+// run = 뿌리 줄의 불 덩어리 (폭, 왼쪽 끝에서 거리) — 엔진이 계산해 준 값
+float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, out float b, out vec2 run) {
+	b = 0.0; run = vec2(0.0);
+	float cy = floor(q.y);
+	for (int k = 0; k <= 40; k++) {
+		float fk = float(k);
+		if (fk > maxh + 1.0) break;
+		vec2 c = (vec2(floor(q.x) + 0.5, cy + fk + 0.5) - view_pos) / view_size;
+		vec4 f = textureLod(pf_field, c, 0.0);
+		if (f.r > pf_min) {
+			vec2 d = vec2(0.0, 1.0 / view_size.y);
+			float v = max(f.r, max(textureLod(pf_field, c + d, 0.0).r, textureLod(pf_field, c + d * 2.0, 0.0).r));
+			b = (v - pf_min) / (1.0 - pf_min);
+			run = floor(f.ba * 255.0 + 0.5);
+			return max(cy + fk - q.y, 0.0);
+		}
+	}
+	return -1.0;
+}
+// 혀 하나: 덩어리(왼쪽 끝 L, 폭 W)를 n 자리로 나눈 j번째 혀가 점 q를 얼마나 깊이 덮는지(1 = 속, 0 = 테두리, 음수 = 밖)
+float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 view_size, float t) {
+	float slot = W / n;
+	float jit = (pf_noise(vec2(j * 1.7 + L * 0.31, t * 0.35)) - 0.5) * (n > 1.0 ? 0.4 : 0.15);
+	float xc = L + (j + 0.5 + jit) * slot;
+	float b; vec2 run;
+	float h = pf_root(vec2(xc, q.y), view_pos, view_size, pf_len + 1.0, b, run);
+	if (h < 0.0) return -1.0;
+	float size = clamp(W / pf_wide, 0.0, 1.0);                  // 0 = 작은 불, 1 = 넓은 화재
+	float rel = (j + 0.5) / n;
+	float env = 1.0 - 0.55 * pow(abs(rel * 2.0 - 1.0), 1.5) * size;   // 넓은 불은 가운데가 높은 둥근 지붕
+	float hv = 1.0 - pf_vary * pf_noise(vec2(j * 3.1 + L * 0.7 + 7.0, t * 1.4));
+	float H = max(1.5, pf_len * mix(0.45, 1.0, size) * env * hv * pow(b, pf_shape));
+	float u = h / H;
+	if (u >= 1.0) return -1.0;
+	float sway = (pf_noise(vec2(j * 0.9 + L * 0.13 + 3.0, t * 0.8 - u * 1.2)) - 0.5) * 2.0 * pf_sway * h;
+	float hw = max(0.7, slot * 0.5 * pf_width * (n > 1.0 ? 1.6 : 1.0)) * (0.8 + 0.4 * pf_hash(vec2(j + 0.3, L)));
+	float w = hw * pow(1.0 - u, 0.65) * (1.0 + pf_bulge * sin(u * 3.14159));
+	float dx = abs(q.x - xc - sway) / max(w, 0.01);
+	// 속은 아래쪽 가운데의 둥근 덩어리, 겉은 뾰족한 끝까지
+	float d = length(vec2(dx * 0.85, (u - 0.22) * 1.5));
+	return 1.0 - max(max(d, dx), u);
+}
+vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
+	vec2 cell = view_pos + uv * view_size;
+	vec2 q = (floor(cell * pf_dots) + 0.5) / pf_dots;          // 세밀한 점 격자(칸당 pf_dots)
+	vec2 quv = (q - view_pos) / view_size;
+	if (textureLod(pf_field, quv, 0.0).g <= pf_min * 0.8) return vec4(0.0);   // 아래·옆에 불이 없으면 바로 끝
+	float t = floor(time * pf_fps) / pf_fps * pf_rise;
+	// 이 점 아래의 불 덩어리: 폭에 따라 혀 개수와 크기가 정해진다
+	float b0; vec2 run0;
+	float h0 = pf_root(q, view_pos, view_size, pf_len + 1.0, b0, run0);
+	if (h0 < 0.0) return vec4(0.0);
+	float W = max(run0.x, 1.0);
+	float L = floor(q.x) - run0.y;
+	float n = max(1.0, floor(W / pf_tsize + 0.5));
+	float slot = W / n;
+	float i = clamp(floor((q.x - L) / slot), 0.0, n - 1.0);
+	float heat = pf_tongue(i, n, L, W, q, view_pos, view_size, t);
+	if (i > 0.0) heat = max(heat, pf_tongue(i - 1.0, n, L, W, q, view_pos, view_size, t));
+	if (i < n - 1.0) heat = max(heat, pf_tongue(i + 1.0, n, L, W, q, view_pos, view_size, t));
+	// 몸통: 덩어리가 넓을수록 두꺼운 바닥 불이 혀들을 이어 준다
+	float rel0 = clamp(run0.y / W, 0.0, 1.0);
+	float bh = pf_bed * clamp(W / 16.0, 0.3, 1.6) * sqrt(max(1.0 - pow(rel0 * 2.0 - 1.0, 2.0), 0.05))
+		* (0.75 + 0.5 * pf_noise(vec2(q.x * 0.35, t * 1.2)));   // 가운데가 두꺼운 둥근 몸통, 윗면은 출렁임
+	if (h0 < bh) heat = max(heat, (1.0 - h0 / bh) * 0.55);
+	if (heat <= -0.3) return vec4(0.0);
+	// 가장자리 일렁임: 위로 흐르는 노이즈로 테두리를 깎거나 살짝 부풀림
+	float n1 = pf_noise(vec2(q.x * 0.7, q.y * 0.55 + t * 3.0)) * 0.65 + pf_noise(vec2(q.x * 1.6 + 11.0, q.y * 1.3 + t * 5.0)) * 0.35;
+	float f = heat + (n1 - 0.5) * pf_cut;
+	if (f > 0.0) {
+		float nb = pf_noise(vec2(q.x * 0.6 + 51.0, q.y * 0.6 + t * 4.0));
+		return vec4(pf_pal(f + (nb - 0.5) * pf_inner * 0.25), 1.0);
+	}
+	// 불티: 혀 끝 위로 작은 조각이 올라간다
+	if (pf_sparks > 0.0 && heat > -0.25) {
+		float s = pf_noise(vec2(q.x * 0.9 + 5.0, q.y * 0.9 + t * 6.0));
+		if (s > 1.0 - pf_sparks * 0.05) return vec4(s > 0.985 ? pf_c2 : pf_c1, 1.0);
+	}
+	return vec4(0.0);
+}

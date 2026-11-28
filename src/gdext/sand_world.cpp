@@ -86,7 +86,7 @@ void SandWorld::upload() {
 	if (mat_tex_on) {
 		const bool fresh = mimage.is_null() || mimage->get_width() != rw || mimage->get_height() != rh;
 		mpixels.resize((int64_t)rw * rh * 3);
-		fpixels.resize((int64_t)rw * rh * 2);
+		fpixels.resize((int64_t)rw * rh * 4);
 		uint8_t *fd = fpixels.ptrw();
 		uint8_t *d = mpixels.ptrw();
 		const size_t wsz = (size_t)world->W * world->H;
@@ -104,7 +104,7 @@ void SandWorld::upload() {
 				o[0] = world->mat[i];
 				o[1] = world->burn[i] > 0 ? (uint8_t)std::min(255, 40 + world->fireT[i] * 2) : 0;   // 타는 칸: 40~240
 				o[2] = (uint8_t)std::min<int>(255, world->life[i]);
-				fmask[(size_t)y * rw + x] = world->burn[i] > 0 ? 2 : ((ff_id >= 0 && world->mat[i] == ff_id) ? 1 : 0);   // 타는 연료 2, 날리는 불 1
+				fmask[(size_t)y * rw + x] = world->burn[i] > 0 ? 4 : ((ff_id >= 0 && world->mat[i] == ff_id) ? 1 : 0);   // 타는 연료 4, 날리는 불 1(불꽃 뿌리는 연료에서만 서도록)
 			}
 		}
 		// 불 바탕: 가로로 넓게 이어진 불(삼각 가중 합)과, 세로로 쌓인 불(타는 막대 — 아래쪽으로 이어진 양) 중 큰 것
@@ -122,10 +122,10 @@ void SandWorld::upload() {
 					for (int k = 0; k <= ff_r && y + k < rh; k++)
 						v += (float)(fmask[(size_t)(y + k) * rw + x] * (ff_r + 1 - k));
 				}
-				float val = std::min(1.0f, std::max(s / wsum * 1.1f, v / vsum * 0.4f));
+				float val = std::min(1.0f, std::max(s / wsum * 0.4f, v / vsum * 0.2f));
 				float &p = ffield[(size_t)row + x];
 				p = p * ff_keep + val * (1.0f - ff_keep);
-				fd[((int64_t)y * rw + x) * 2] = (uint8_t)std::min(255.0f, p * 255.0f + 0.5f);
+				fd[((int64_t)y * rw + x) * 4] = (uint8_t)std::min(255.0f, p * 255.0f + 0.5f);
 			}
 		}
 		// G: 아래쪽 32칸·좌우 6칸 안의 가장 센 불 바탕(셰이더가 불 없는 곳을 바로 건너뛰게)
@@ -135,7 +135,7 @@ void SandWorld::upload() {
 			for (int y = rh - 1; y >= 0; y--) {
 				// 32칸 창의 최댓값: 간단히 다시 훑는다(작은 창)
 				mx = 0;
-				for (int k = 0; k < 32 && y + k < rh; k++) mx = std::max(mx, fd[((int64_t)(y + k) * rw + x) * 2]);
+				for (int k = 0; k < 32 && y + k < rh; k++) mx = std::max(mx, fd[((int64_t)(y + k) * rw + x) * 4]);
 				fcol[(size_t)y * rw + x] = mx;
 			}
 		}
@@ -143,7 +143,36 @@ void SandWorld::upload() {
 			for (int x = 0; x < rw; x++) {
 				uint8_t mx = 0;
 				for (int k = -6; k <= 6; k++) { const int xx = x + k; if (xx >= 0 && xx < rw) mx = std::max(mx, fcol[(size_t)y * rw + xx]); }
-				fd[((int64_t)y * rw + x) * 2 + 1] = mx;
+				fd[((int64_t)y * rw + x) * 4 + 1] = mx;
+			}
+		}
+		// B, A: 이 줄에서 불 바탕이 이어진 덩어리(바탕 > ff_min)의 폭과, 덩어리 왼쪽 끝에서 이 칸까지 거리(칸).
+		// 셰이더가 덩어리 크기에 맞춰 혀 개수·크기를 고른다(작은 불은 가는 혀 한두 개, 넓은 불은 큰 몸통 + 여러 혀)
+		{
+			const uint8_t th = (uint8_t)(ff_min * 255.0f);
+			// 아래 줄부터 올라가며: 위쪽 조각(흩날리는 불·꼭대기)은 바로 아래(두 줄까지) 더 넓은 덩어리를 물려받는다
+			std::vector<int> runL((size_t)rw * rh, 0), runW((size_t)rw * rh, 0);
+			for (int y = rh - 1; y >= 0; y--) {
+				uint8_t *rowp = fd + (int64_t)y * rw * 4;
+				int x = 0;
+				while (x < rw) {
+					if (rowp[x * 4] <= th) { rowp[x * 4 + 2] = 0; rowp[x * 4 + 3] = 0; x++; continue; }
+					int e = x;
+					while (e < rw && rowp[e * 4] > th) e++;
+					int bl = x, bw = e - x;
+					for (int dy = 1; dy <= 2 && y + dy < rh; dy++)
+						for (int k = x; k < e; k++) {
+							const size_t j = (size_t)(y + dy) * rw + k;
+							if (runW[j] > bw) { bw = runW[j]; bl = runL[j]; }
+						}
+					for (int k = x; k < e; k++) {
+						const size_t j = (size_t)y * rw + k;
+						runL[j] = bl; runW[j] = bw;
+						rowp[k * 4 + 2] = (uint8_t)std::min(255, bw);
+						rowp[k * 4 + 3] = (uint8_t)std::min(255, std::max(0, k - bl));
+					}
+					x = e;
+				}
 			}
 		}
 		// 기체 바탕: 기체 칸(밀도 1, 그 색)을 가로·세로 상자로 흐리게 모으고 앞 프레임과 섞는다
@@ -198,12 +227,14 @@ void SandWorld::upload() {
 		if (fresh) {
 			mimage = Image::create_from_data(rw, rh, false, Image::FORMAT_RGB8, mpixels);
 			mtexture = ImageTexture::create_from_image(mimage);
-			fimage = Image::create_from_data(rw, rh, false, Image::FORMAT_RG8, fpixels);
+			fimage = Image::create_from_data(rw, rh, false, Image::FORMAT_RGBA8, fpixels);
+			fimage->generate_mipmaps();   // 넓은 불빛을 셰이더가 싸게 읽도록(작은 그림일수록 넓게 퍼진 빛)
 			ftexture = ImageTexture::create_from_image(fimage);
 		} else {
 			mimage->set_data(rw, rh, false, Image::FORMAT_RGB8, mpixels);
 			mtexture->update(mimage);
-			fimage->set_data(rw, rh, false, Image::FORMAT_RG8, fpixels);
+			fimage->set_data(rw, rh, false, Image::FORMAT_RGBA8, fpixels);
+			fimage->generate_mipmaps();
 			ftexture->update(fimage);
 		}
 	}
@@ -508,6 +539,9 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_fire_field_radius", "r"), &SandWorld::set_fire_field_radius);
 	ClassDB::bind_method(D_METHOD("get_fire_field_radius"), &SandWorld::get_fire_field_radius);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "fire_field_radius"), "set_fire_field_radius", "get_fire_field_radius");
+	ClassDB::bind_method(D_METHOD("set_fire_field_min", "v"), &SandWorld::set_fire_field_min);
+	ClassDB::bind_method(D_METHOD("get_fire_field_min"), &SandWorld::get_fire_field_min);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fire_field_min"), "set_fire_field_min", "get_fire_field_min");
 	ClassDB::bind_method(D_METHOD("set_fire_field_keep", "k"), &SandWorld::set_fire_field_keep);
 	ClassDB::bind_method(D_METHOD("get_fire_field_keep"), &SandWorld::get_fire_field_keep);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fire_field_keep"), "set_fire_field_keep", "get_fire_field_keep");
