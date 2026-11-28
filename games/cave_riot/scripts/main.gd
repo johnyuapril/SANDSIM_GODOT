@@ -4,7 +4,7 @@ extends Node2D
 #       1~5·휠 무기 바꾸기, 오른쪽 클릭 접착폭탄 터뜨리기, R 다시 시작, P 멈춤, F3 성능 표시, G 새 그래픽 켜고 끄기
 # 좌표는 모두 칸 단위. world 노드가 CELL배로 키워 그린다
 
-const CELL := 3.5
+const CELL := 4.0
 
 const WEAPONS := [
 	{"name": "연발총", "rate": 11.0, "color": Color(1, 0.9, 0.5)},
@@ -390,44 +390,51 @@ func _tint(c: Color, m: Mover) -> Color:
 	if m.burn > 0 and (frame / 3) % 2 == 0: return c.lerp(Color(1, 0.5, 0.1), 0.5)
 	return c
 
+# 그림 한 점 = 0.5칸 (캐릭터는 칸의 2배 해상도)
+const DOT := 0.5
+const TEX_PLAYER: Texture2D = preload("res://art/player.png")    # 24x29 칸 13장: 서기2 달리기6 오름 떨어짐 헤엄2 맞음
+const TEX_WEAPONS: Texture2D = preload("res://art/weapons.png")  # 28x11 칸 5장
+const TEX_CRAWLER: Texture2D = preload("res://art/crawler.png")  # 29x16 칸 4장
+var run_phase := 0.0
+
+func _mod(m: Mover) -> Color:
+	if m.hurt_flash > 0: return Color(2.2, 2.2, 2.2)
+	if m.burn > 0 and (frame / 3) % 2 == 0: return Color(1.5, 0.85, 0.5)
+	return Color.WHITE
+
+# 그림 띠(sheet)의 k번째 칸을 발 밑 가운데(foot)에 맞춰 그린다
+func _draw_sheet(cv: Node2D, tex: Texture2D, cw: int, ch: int, k: int, foot: Vector2, flip: bool, mod: Color) -> void:
+	cv.draw_set_transform(foot, 0.0, Vector2(-DOT if flip else DOT, DOT))
+	cv.draw_texture_rect_region(tex, Rect2(-cw * 0.5, -ch, cw, ch), Rect2(k * cw, 0, cw, ch), mod)
+	cv.draw_set_transform(Vector2.ZERO)
+
+func _player_frame(p: Player) -> int:
+	if p.invuln > 6: return 12
+	if p.swim > 0.5 and not p.on_ground: return 10 + (frame / 12) % 2
+	if not p.on_ground: return 8 if p.vy < 0 else 9
+	if absf(p.vx) > 0.3:
+		run_phase += absf(p.vx) * 0.16
+		return 2 + int(run_phase) % 6
+	return (frame / 40) % 2
+
 func _draw_player(cv: Node2D) -> void:
 	var p := player
-	var x := p.x; var y := p.y
 	if p.invuln > 0 and (frame / 2) % 2 == 0: return
-	var run := sin(p.x * 0.9) * 1.5 if p.on_ground and absf(p.vx) > 0.3 else 0.0
-	# 다리
-	cv.draw_rect(Rect2(x + 0.5, y + 10, 2, 4 + run * 0.3), _tint(Color(0.18, 0.2, 0.28), p))
-	cv.draw_rect(Rect2(x + 3.5, y + 10, 2, 4 - run * 0.3), _tint(Color(0.18, 0.2, 0.28), p))
-	# 몸통(외투)
-	cv.draw_rect(Rect2(x, y + 4, 6, 7), _tint(Color(0.15, 0.55, 0.55), p))
-	cv.draw_rect(Rect2(x, y + 9, 6, 1), _tint(Color(0.35, 0.25, 0.12), p))
-	# 머리와 안전모·전등
-	cv.draw_rect(Rect2(x + 1, y + 0.5, 4, 3.6), _tint(Color(0.95, 0.78, 0.62), p))
-	cv.draw_rect(Rect2(x + 0.5, y, 5, 1.5), _tint(Color(0.95, 0.75, 0.15), p))
-	var lamp := Vector2(x + 3 + p.facing * 2.2, y + 0.8)
-	cv.draw_circle(lamp, 0.7, Color(1, 1, 0.7))
-	# 총
-	var gun := p.center() + Vector2(0, -2)
-	var col: Color = WEAPONS[p.weapon].color
-	var len: float = [6.0, 5.5, 5.0, 6.5, 5.0][p.weapon]
-	cv.draw_line(gun, gun + p.aim * len, Color(0.2, 0.2, 0.22), 1.6)
-	cv.draw_line(gun + p.aim * (len - 1.5), gun + p.aim * len, col, 1.2)
-	if p.weapon == 3:
-		cv.draw_circle(gun - p.aim * 1.5 + Vector2(0, 1), 1.3, Color(0.7, 0.2, 0.1))
+	var foot := Vector2(p.x + p.w * 0.5, p.y + p.h + 0.5)
+	_draw_sheet(cv, TEX_PLAYER, 24, 29, _player_frame(p), foot, p.facing < 0, _mod(p))
+	# 총: 가슴 높이에서 조준 방향으로 돌린다 (왼쪽을 볼 땐 위아래 뒤집기)
+	var gun := p.center() + Vector2(p.facing * 0.8, 1.2)
+	var gs := 0.36
+	cv.draw_set_transform(gun, p.aim.angle(), Vector2(gs, -gs if p.aim.x < 0 else gs))
+	cv.draw_texture_rect_region(TEX_WEAPONS, Rect2(-11, -6, 28, 11), Rect2(p.weapon * 28, 0, 28, 11), _mod(p))
+	cv.draw_set_transform(Vector2.ZERO)
 
 func _draw_enemy(cv: Node2D, e: Enemy) -> void:
 	var x := e.x; var y := e.y
 	match e.type:
 		"crawler":
-			var wig := sin(e.t * 0.4) * 0.6
-			for i in 3:
-				var cx := x + 1.5 + i * 2.0
-				cv.draw_circle(Vector2(cx, y + 4 + (wig if i % 2 == 0 else -wig)), 2.2 - i * 0.2, _tint(Color(0.55, 0.3, 0.6).darkened(i * 0.12), e))
-			var head := Vector2(x + (6.5 if e.facing > 0 else 0.5), y + 3.5)
-			cv.draw_circle(head, 2.0, _tint(Color(0.7, 0.4, 0.75), e))
-			cv.draw_line(head, head + Vector2(e.facing * 2.5, 1.5 + wig), Color(0.95, 0.9, 0.8), 0.6)
-			cv.draw_line(head, head + Vector2(e.facing * 2.5, -0.5 - wig), Color(0.95, 0.9, 0.8), 0.6)
-			cv.draw_circle(head + Vector2(e.facing * 0.6, -0.8), 0.5, Color(1, 0.9, 0.2))
+			var k := (e.t / 7) % 4 if absf(e.vx) > 0.1 or not e.on_ground else 0
+			_draw_sheet(cv, TEX_CRAWLER, 29, 16, k, Vector2(e.x + e.w * 0.5 + e.facing * 1.0, e.y + e.h + 0.5), e.facing < 0, _mod(e))
 		"flyer":
 			var flap := sin(e.t * 0.7) * 2.5
 			var c := Vector2(x + 3, y + 2.5)

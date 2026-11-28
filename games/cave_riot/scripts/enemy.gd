@@ -24,7 +24,7 @@ static func make(t_: Terrain, typ: String, px: float, py: float) -> Enemy:
 			e = Enemy.new(t_, px, py, 7, 13)
 			e.hp = 55
 		_:
-			e = Enemy.new(t_, px, py, 7, 7)
+			e = Enemy.new(t_, px, py, 10, 7)
 			e.hp = 35
 	e.type = typ
 	e.max_hp = e.hp
