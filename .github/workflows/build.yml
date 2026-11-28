@@ -9,14 +9,14 @@ jobs:
       - name: 원본 JS와 같은지 시험
         run: sh tests/run_compare.sh
   build:
-    runs-on: ubuntu-22.04   # 리눅스 라이브러리가 오래된 리눅스에서도 돌게(glibc 낮은 쪽에서 빌드)
+    runs-on: ${{ matrix.os }}   # 리눅스 라이브러리만 22.04(낮은 glibc)에서 빌드해 오래된 리눅스에서도 돌게
     strategy:
       matrix:
         include:
-          - { name: linux,   args: "platform=linux" }
-          - { name: windows, args: "platform=windows use_mingw=yes" }
-          - { name: android-arm64,  args: "platform=android arch=arm64 ANDROID_HOME=" }
-          - { name: android-x86_64, args: "platform=android arch=x86_64 ANDROID_HOME=" }
+          - { name: linux,   os: ubuntu-22.04,  args: "platform=linux" }
+          - { name: windows, os: ubuntu-latest, args: "platform=windows use_mingw=yes" }
+          - { name: android-arm64,  os: ubuntu-latest, args: "platform=android arch=arm64 ANDROID_HOME=" }
+          - { name: android-x86_64, os: ubuntu-latest, args: "platform=android arch=x86_64 ANDROID_HOME=" }
     steps:
       - uses: actions/checkout@v4
       - run: git clone --depth 1 -b 4.5 https://github.com/godotengine/godot-cpp
