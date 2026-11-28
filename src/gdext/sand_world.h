@@ -109,6 +109,10 @@ public:
 
 	// 그리기용 자료
 	Ref<ImageTexture> get_texture() const { return texture; }
+	// 물질 그림: 보이는 영역과 같은 크기, 칸마다 R = 물질 번호, G = 타는 칸이면 불 세기(40~240, 아니면 0), B = 남은 수명(불·연기 등). 셰이더가 색 대신 물질로 그리게 할 때
+	void set_material_texture_on(bool v) { mat_tex_on = v; }
+	bool get_material_texture_on() const { return mat_tex_on; }
+	Ref<ImageTexture> get_material_texture() const { return mtexture; }
 	Ref<Image> render_image();
 	PackedByteArray get_material_bytes() const;   // 칸마다 물질 번호 1바이트 (셰이더용)
 
@@ -142,6 +146,10 @@ private:
 	int img_x = 0, img_y = 0, img_w = 0, img_h = 0;
 	Ref<Image> image;
 	Ref<ImageTexture> texture;
+	bool mat_tex_on = false;
+	Ref<Image> mimage;
+	Ref<ImageTexture> mtexture;
+	PackedByteArray mpixels;
 	bool in_bounds(int x, int y) const { return world && x >= 0 && y >= 0 && x < world->W && y < world->H; }
 	bool valid_mat(int m) const { return world && m >= 0 && m < world->M.N; }
 	void upload();

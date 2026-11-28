@@ -1,11 +1,12 @@
-// 도트 불꽃 (공용): 시뮬레이션이 그린 화면 그림(TEXTURE)에서 불 칸·타는 칸을 읽어
-// 그 순간의 모양대로 불꽃을 만든다. 불꽃 그림(스프라이트)은 쓰지 않는다.
-//  1) 불의 자리: 엔진은 불 칸과 타는 칸을 주황빛으로 그린다 → 색으로 알아본다 (용암은 색 비율이 일정해서 뺀다)
+// 도트 불꽃 (공용): 엔진의 물질 그림(SandWorld.get_material_texture, material_texture_on = true)에서
+// 불 칸·타는 칸을 읽어 그 순간의 모양대로 불꽃을 만든다. 불꽃 그림(스프라이트)은 쓰지 않는다.
+//  1) 불의 자리: 물질 번호가 불이거나, 타는 정도(G)가 0보다 큰 칸
 //  2) 불꽃 모양: 각 점에서 아래쪽 몇 칸을 훑어 불 자리가 있으면 그 위로 불길이 선다.
 //     불 자리가 넓을수록 불길이 높고 넓다(좌우 평균). 위로 흐르는 노이즈로 끝을 혀 모양으로 깎는다
 //  3) 픽셀아트: 도트 격자(한 칸에 pf_dots점)에 맞추고, 시간도 초당 pf_fps번만 바꾸고, 색은 4단계로만
-// 쓰는 셰이더에서: #include 하고, fragment()에서 pf_flame(TEXTURE, UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME)
-// → vec4 (rgb = 색, a = 1이면 불꽃). pf_is_fire(c)로 그 칸 자체가 불인지 알 수 있다
+// 쓰는 셰이더에서: #include 하고 pf_mat(물질 그림)·pf_fire_id(불 물질 번호)를 넘긴 뒤,
+// fragment()에서 pf_flame(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME) → vec4 (rgb = 색, a = 1이면 불꽃).
+// pf_fire_at(UV)로 그 칸 자체가 불인지 알 수 있다
 
 uniform float pf_len : hint_range(2.0, 24.0) = 12.0;      // 불길 최대 높이(칸)
 uniform float pf_sway : hint_range(0.0, 1.5) = 0.35;      // 좌우 흔들림
@@ -29,24 +30,22 @@ float pf_noise(vec2 p) {
 	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(pf_hash(i), pf_hash(i + vec2(1.0, 0.0)), f.x), mix(pf_hash(i + vec2(0.0, 1.0)), pf_hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-float pf_lavaish(vec3 c) {
-	float gr = c.g / max(c.r, 0.01); float br = c.b / max(c.r, 0.01);
-	return step(0.34, gr) * step(gr, 0.45) * step(0.075, br) * step(br, 0.12);
-}
-float pf_is_fire(vec3 c) {
-	float hot = step(0.7, c.r) * step(c.b, 0.42) * step(0.22, c.g) * step(c.g, 0.97);
-	return hot * (1.0 - pf_lavaish(c));
+uniform sampler2D pf_mat : filter_nearest;   // R = 물질 번호, G = 타는 세기, B = 수명
+uniform int pf_fire_id = -1;
+float pf_fire_at(vec2 uv) {
+	vec3 m = texture(pf_mat, uv).rgb;
+	return (int(m.r * 255.0 + 0.5) == pf_fire_id || m.g > 0.0) ? 1.0 : 0.0;
 }
 // 불 자리 세기: 가로 5칸 평균(넓은 불일수록 1에 가깝다)과 세로 3칸 평균 중 큰 것
-float pf_src(sampler2D tex, vec2 uv, vec2 px) {
-	float s = pf_is_fire(texture(tex, uv).rgb) * 0.3
-		+ (pf_is_fire(texture(tex, uv - vec2(px.x, 0.0)).rgb) + pf_is_fire(texture(tex, uv + vec2(px.x, 0.0)).rgb)) * 0.2
-		+ (pf_is_fire(texture(tex, uv - vec2(px.x * 2.0, 0.0)).rgb) + pf_is_fire(texture(tex, uv + vec2(px.x * 2.0, 0.0)).rgb)) * 0.15;
+float pf_src(vec2 uv, vec2 px) {
+	float s = pf_fire_at(uv) * 0.3
+		+ (pf_fire_at(uv - vec2(px.x, 0.0)) + pf_fire_at(uv + vec2(px.x, 0.0))) * 0.2
+		+ (pf_fire_at(uv - vec2(px.x * 2.0, 0.0)) + pf_fire_at(uv + vec2(px.x * 2.0, 0.0))) * 0.15;
 	// 세로로 쌓인 불(타는 막대·좁은 틈)도 불 자리로 본다. 혼자 날리는 불 알갱이는 둘 다 낮아서 빠진다
-	float v = (pf_is_fire(texture(tex, uv).rgb) + pf_is_fire(texture(tex, uv + vec2(0.0, px.y)).rgb) + pf_is_fire(texture(tex, uv + vec2(0.0, px.y * 2.0)).rgb)) / 3.0;
+	float v = (pf_fire_at(uv) + pf_fire_at(uv + vec2(0.0, px.y)) + pf_fire_at(uv + vec2(0.0, px.y * 2.0))) / 3.0;
 	return max(s, v * 0.75);
 }
-vec4 pf_flame(sampler2D tex, vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
+vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	vec2 cell = view_pos + uv * view_size;
 	vec2 q = (floor(cell * pf_dots) + 0.5) / pf_dots;          // 도트 격자
 	vec2 quv = (q - view_pos) / view_size;
@@ -59,7 +58,7 @@ vec4 pf_flame(sampler2D tex, vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, fl
 		float h = float(k);
 		if (h > pf_len) break;
 		float sway = (pf_noise(vec2(q.x * 0.22, q.y * 0.16 + t * 1.6)) - 0.5) * h * pf_sway;
-		float s = smoothstep(0.3, 0.7, pf_src(tex, quv + vec2(sway * px.x, h * px.y), px));
+		float s = smoothstep(0.3, 0.7, pf_src(quv + vec2(sway * px.x, h * px.y), px));
 		// 좁은 불 자리는 불길이 짧다
 		float reach = pf_len * tall * mix(1.0, s, pf_spread);
 		heat = max(heat, s * clamp(1.0 - h / max(reach + 0.5, 0.5), 0.0, 1.0));

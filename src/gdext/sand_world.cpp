@@ -83,6 +83,28 @@ void SandWorld::upload() {
 	world->renderRegion(pixels.ptrw(), rx, ry, rw, rh);
 	image->set_data(rw, rh, false, Image::FORMAT_RGBA8, pixels);
 	texture->update(image);
+	if (mat_tex_on) {
+		const bool fresh = mimage.is_null() || mimage->get_width() != rw || mimage->get_height() != rh;
+		mpixels.resize((int64_t)rw * rh * 3);
+		uint8_t *d = mpixels.ptrw();
+		for (int y = 0; y < rh; y++) {
+			const int row = (ry + y) * world->W + rx;
+			for (int x = 0; x < rw; x++) {
+				const int i = row + x;
+				uint8_t *o = d + ((int64_t)y * rw + x) * 3;
+				o[0] = world->mat[i];
+				o[1] = world->burn[i] > 0 ? (uint8_t)std::min(255, 40 + world->fireT[i] * 2) : 0;   // 타는 칸: 40~240
+				o[2] = (uint8_t)std::min<int>(255, world->life[i]);
+			}
+		}
+		if (fresh) {
+			mimage = Image::create_from_data(rw, rh, false, Image::FORMAT_RGB8, mpixels);
+			mtexture = ImageTexture::create_from_image(mimage);
+		} else {
+			mimage->set_data(rw, rh, false, Image::FORMAT_RGB8, mpixels);
+			mtexture->update(mimage);
+		}
+	}
 	queue_redraw();
 }
 
@@ -366,6 +388,10 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_height"), &SandWorld::get_height);
 	ClassDB::bind_method(D_METHOD("is_burning", "x", "y"), &SandWorld::is_burning);
 	ClassDB::bind_method(D_METHOD("fire_grid", "rect", "grid", "fire_id"), &SandWorld::fire_grid);
+	ClassDB::bind_method(D_METHOD("set_material_texture_on", "on"), &SandWorld::set_material_texture_on);
+	ClassDB::bind_method(D_METHOD("get_material_texture_on"), &SandWorld::get_material_texture_on);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "material_texture_on"), "set_material_texture_on", "get_material_texture_on");
+	ClassDB::bind_method(D_METHOD("get_material_texture"), &SandWorld::get_material_texture);
 	ClassDB::bind_method(D_METHOD("get_texture"), &SandWorld::get_texture);
 	ClassDB::bind_method(D_METHOD("render_image"), &SandWorld::render_image);
 	ClassDB::bind_method(D_METHOD("get_material_bytes"), &SandWorld::get_material_bytes);

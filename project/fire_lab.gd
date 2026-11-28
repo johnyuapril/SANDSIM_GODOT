@@ -32,8 +32,8 @@ void fragment() {
 	vec3 c = texture(TEXTURE, UV).rgb;
 	if (on < 0.5) { COLOR = vec4(c, 1.0); }
 	else {
-		vec4 f = pf_flame(TEXTURE, UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
-		float fire = pf_is_fire(c);
+		vec4 f = pf_flame(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
+		float fire = pf_fire_at(UV);
 		float air = 1.0 - step(0.03, distance(c, air_col));
 		vec3 base = (air > 0.5 || fire > 0.5) ? vec3(0.045, 0.045, 0.07) : c * 0.85;
 		if (fire > 0.5 && f.a < 0.5) base = pf_c1;   // 혼자 날리는 불 알갱이는 작은 불씨 점
@@ -66,6 +66,8 @@ func _ready() -> void:
 	mat.set_shader_parameter("view_pos", Vector2.ZERO)
 	mat.set_shader_parameter("view_size", Vector2(GW, GH))
 	sim.material = mat
+	sim.material_texture_on = true
+	mat.set_shader_parameter("pf_fire_id", sim.material_id("fire"))
 	_build_ui()
 	load_scene(1)
 
@@ -156,6 +158,7 @@ func _cell_at_mouse() -> Vector2i:
 	return Vector2i(int(p.x), int(p.y))
 
 func _physics_process(_dt: float) -> void:
+	mat.set_shader_parameter("pf_mat", sim.get_material_texture())
 	var c := _cell_at_mouse()
 	var inside := c.x >= 0 and c.y >= 0 and c.x < GW and c.y < GH
 	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): sim.ignite(c.x, c.y, 3)
