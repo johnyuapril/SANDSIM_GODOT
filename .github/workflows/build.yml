@@ -1,29 +1,39 @@
-# GitHub에 올리면 윈도우·리눅스·안드로이드 라이브러리를 자동으로 빌드해 "Artifacts"로 내려받게 해 준다
+# GitHub에 올리면 윈도우·리눅스·안드로이드 라이브러리를 동시에 빌드해 Actions의 Artifacts로 내려받게 해 준다
 name: build
 on: [push, workflow_dispatch]
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 원본 JS와 같은지 시험
+        run: sh tests/run_compare.sh
   build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { name: linux,   args: "platform=linux" }
+          - { name: windows, args: "platform=windows use_mingw=yes" }
+          - { name: android-arm64,  args: "platform=android arch=arm64 ANDROID_HOME=" }
+          - { name: android-x86_64, args: "platform=android arch=x86_64 ANDROID_HOME=" }
     steps:
       - uses: actions/checkout@v4
       - run: git clone --depth 1 -b 4.5 https://github.com/godotengine/godot-cpp
       - run: sudo apt-get update && sudo apt-get install -y scons mingw-w64
       - uses: nttld/setup-ndk@v1
         id: ndk
+        if: startsWith(matrix.name, 'android')
         with:
           ndk-version: r28b
-      - name: 원본 JS와 같은지 시험
-        run: sh tests/run_compare.sh
-      - name: 빌드
+      - name: 빌드 (디버그·릴리스)
         env:
           ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
         run: |
-          for t in template_debug template_release; do
-            scons platform=linux target=$t -j4
-            scons platform=windows use_mingw=yes target=$t -j4
-            for a in arm64 x86_64; do scons platform=android arch=$a target=$t ANDROID_HOME= -j4; done
-          done
+          rm -f project/bin/*
+          scons ${{ matrix.args }} target=template_debug -j4
+          scons ${{ matrix.args }} target=template_release -j4
       - uses: actions/upload-artifact@v4
         with:
-          name: sandsim-bin
+          name: sandsim-${{ matrix.name }}
           path: project/bin/

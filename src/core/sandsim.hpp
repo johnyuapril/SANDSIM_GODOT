@@ -53,7 +53,18 @@ struct SootTune { double gs = 50, gu = 100, gh = 100, gd = 90, rate = 0.045, end
 struct FgasTune { double lift = 0.2, flow = 0.25, jit = 0.5, speed = 2.5, split = 0.04, fade = 0.04, life = 0.25, ignite = 0.9, sweep = 5, boomConc = 96; };
 struct ToxTune { double move = 0.5, scan = 8, split = 0.025, fade = 0.03, life = 1, ignite = 0.5, minConc = 150, sweep = 2, poison = 1; };
 
-struct Particle { double x, y, vx, vy; int m; int burn; int c; };
+struct Particle { double x, y, vx, vy; int m; int burn; int c; int nb = 0; int nbMax = -1; };   // nb = 튕긴 횟수, nbMax = 이 입자만의 최대 튕김(-1이면 표의 값)
+// 튕김(반동): 원본에 없는 기능. 꺼져 있으면(기본) 원본과 똑같이 움직인다. loadBounce(JSON)로 켠다
+struct BounceTune {
+	bool on = false;
+	double minSpeed = 0.6;      // 튕긴 뒤 이보다 느리면 그 자리에 쌓임(칸/단계)
+	int maxBounces = 6;
+	double burnE = 0.6, burnF = 1.2;   // 불타는 벽: 덜 튀고 더 붙잡음
+	double skipSlope = 0.35, skipSpeed = 2.5, skipE = 0.55;   // 물수제비: 액체 면에 얕게(기울기 이하) 빠르게 닿으면 튐
+	double e[256], f[256];      // 물질별 탄성(0~1)·마찰(0~). 쏘는 물질과 벽 물질 값을 곱해(탄성) / 평균내(마찰) 씀
+	double stainE[256], stainF[256];   // 벽에 묻은 것(물·기름·점액·피·불)별 배수
+	BounceTune() { for (int i = 0; i < 256; i++) { e[i] = 0; f[i] = 0.5; stainE[i] = 1; stainF[i] = 1; } }
+};
 struct ExplReq { int x, y; double r, p; std::string by; };
 
 class World {
@@ -69,6 +80,8 @@ public:
 	void igniteArea(int cx, int cy, int r);
 	void explode(int cx, int cy, int r, double p, const std::string &by = "", bool absorb = true, bool fire = true);
 	int zap(int cx, int cy, int maxCells = -1);
+	bool loadBounce(const std::string &json, std::string &err);   // 튕김 표 읽기(성공하면 켜짐)
+	void shoot(double x, double y, double vx, double vy, int m, int maxBounces = -1, int burnT = 0);   // 물질 한 알을 쏨(입자로 날아가 튕기거나 쌓임)
 	bool ignite(int x, int y);
 	void clear();
 	void wake(int x, int y);
@@ -98,6 +111,7 @@ public:
 	std::function<void(int, int, int, double)> hookExplode;
 	bool ALT_LIQ = false, ALT_GAS = false, HALF_GAS = true, MERGE_GAS = true;
 	SootTune ST; SootTune SMK; FgasTune FGT; ToxTune TXT;
+	BounceTune BT;
 	int lastActiveCells = 0, lastActiveChunks = 0;
 	// 청크 영역
 	std::vector<int16_t> cx0, cy0, cx1, cy1, nx0, ny0, nx1, ny1;
@@ -159,6 +173,7 @@ private:
 	bool gFree(int xx, int yy);
 	bool gasCan(int m, int j);
 	void altGas(int i, int x, int y, int m);
+	bool bounceOff(Particle &pt, int ix, int iy);
 	void altFire(int i, int x, int y, int m);
 	void altLiquid(int i, int x, int y, int m);
 	void liquidStep(int i, int x, int y, int m);

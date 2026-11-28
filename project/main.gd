@@ -14,6 +14,7 @@ var brush := 6
 var info: Label
 var status: Label
 var paused := false
+var aim_from := Vector2i(-1, -1)   # 쏘기: 누른 곳에서 끌어 놓은 방향·길이로 쏜다
 
 const PALETTE := ["sand", "dirt", "gravel", "water", "oil", "acid", "lava", "slime", "blood", "poison",
 	"rock", "dirtwall", "wood", "ice", "steel", "glass", "gunpowder", "metal", "steam", "smoke", "toxgas", "fgas", "frost", "air"]
@@ -46,7 +47,7 @@ func _build_ui() -> void:
 	bar.position = Vector2(4, 4)
 	bar.add_theme_constant_override("separation", 2)
 	layer.add_child(bar)
-	for t in [["붓", "paint"], ["지우개", "erase"], ["불", "fire"], ["폭발", "boom"], ["전기", "zap"], ["바위", "boulder"], ["기름통", "oilbarrel"], ["가스통", "gasbarrel"], ["폭탄상자", "crate"]]:
+	for t in [["붓", "paint"], ["지우개", "erase"], ["불", "fire"], ["폭발", "boom"], ["전기", "zap"], ["바위", "boulder"], ["기름통", "oilbarrel"], ["가스통", "gasbarrel"], ["폭탄상자", "crate"], ["쏘기", "shoot"]]:
 		_button(bar, t[0], 15, func(): tool = t[1]; _refresh())
 	bar.add_child(VSeparator.new())
 	_button(bar, " 붓 − ", 15, func(): brush = maxi(1, brush - 2); _refresh())
@@ -72,7 +73,7 @@ func _build_ui() -> void:
 		if m < 0:
 			continue
 		var inf := sim.material_info(m)
-		var b := _button(mats, inf.name, 14, func(): brush_mat = id; tool = "paint"; _refresh())
+		var b := _button(mats, inf.name, 14, _pick_mat.bind(id))
 		b.add_theme_color_override("font_color", (inf.color as Color).lightened(0.3))
 	info = Label.new()
 	info.position = Vector2(6, TOP + 340 * SCALE + 4)
@@ -83,13 +84,18 @@ func _build_ui() -> void:
 	layer.add_child(status)
 	_refresh()
 
+func _pick_mat(id: String) -> void:
+	brush_mat = id
+	if tool != "shoot": tool = "paint"
+	_refresh()
+
 func toggle_pause() -> void:
 	paused = not paused
 	sim.running = not paused
 
 func _refresh() -> void:
 	var mname: String = sim.material_info(sim.material_id(brush_mat)).get("name", brush_mat)
-	var tname: String = {"paint": "붓: " + mname, "erase": "지우개", "fire": "불", "boom": "폭발", "zap": "전기", "boulder": "바위", "oilbarrel": "기름통", "gasbarrel": "가스통", "crate": "폭탄 상자"}[tool]
+	var tname: String = {"paint": "붓: " + mname, "erase": "지우개", "fire": "불", "boom": "폭발", "zap": "전기", "boulder": "바위", "oilbarrel": "기름통", "gasbarrel": "가스통", "crate": "폭탄 상자", "shoot": "쏘기(끌어서 놓기): " + mname}[tool]
 	info.text = "%s  · 붓 크기 %d  · 장면 %d  (PC: 1~9 장면, 스페이스 멈춤, . 한 단계, C 비우기, 휠 붓 크기, 오른쪽 클릭 지우기)" % [tname, brush, scene_no]
 
 func cell_at(p: Vector2) -> Vector2i:
@@ -108,6 +114,18 @@ func _unhandled_input(e: InputEvent) -> void:
 			_:
 				if e.keycode >= KEY_1 and e.keycode <= KEY_9:
 					load_scene(e.keycode - KEY_0)
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and tool == "shoot":
+		var c := cell_at(e.position)
+		if e.pressed and c.y >= 0:
+			aim_from = c
+		elif not e.pressed and aim_from.x >= 0:
+			var v := Vector2(c - aim_from) / 6.0
+			if v.length() < 0.5: v = Vector2(4, -1)
+			v = v.limit_length(9.0)
+			for k in 6:   # 한 줌(6알)을 조금씩 흩어서
+				sim.shoot(aim_from.x, aim_from.y, v.x * randf_range(0.9, 1.1), v.y * randf_range(0.9, 1.1), M(brush_mat))
+			aim_from = Vector2i(-1, -1)
+		return
 	if e is InputEventMouseButton and e.pressed:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
 			brush = mini(40, brush + 1); _refresh()
@@ -207,5 +225,11 @@ func load_scene(n: int) -> void:
 			sim.add_boulder(420, 120, 6)
 			sim.add_barrel(480, 130, M("oil"))
 			box(360, H - 60, 530, H - 21, "water")
-		9: # 빈 방
-			pass
+		9: # 튕김 벽: 재질·상태별로 튀는 정도가 다르다 ("쏘기"로 자갈·쇳가루를 끌어서 던져 보기)
+			var walls := ["steel", "glass", "rock", "wood", "dirtwall", "ice", "steel", "steel"]
+			for k in walls.size():
+				box(120 + k * 56, 120, 140 + k * 56, H - 21, walls[k])
+			sim.stain(130 + 6 * 56, 200, 80, M("slime"))   # 점액 묻은 강철
+			sim.stain(130 + 7 * 56, 200, 80, M("oil"))     # 기름 묻은 강철
+			box(20, H - 50, 110, H - 21, "water")
+			brush_mat = "gravel"; tool = "shoot"; _refresh()

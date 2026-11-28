@@ -26,6 +26,11 @@ bool SandWorld::setup() {
 		world.reset();
 		return false;
 	}
+	if (!bounce_path.is_empty()) {
+		String bj = FileAccess::get_file_as_string(bounce_path);
+		if (bj.is_empty()) UtilityFunctions::push_warning("SandWorld: 튕김 표를 못 읽음(튕김 없이 진행): ", bounce_path);
+		else { std::string err; CharString c = bj.utf8(); if (!world->loadBounce(std::string(c.get_data()), err)) UtilityFunctions::push_error("SandWorld: 튕김 표 오류: ", String::utf8(err.c_str())); }
+	}
 	if (pending_seed) world->reseed(pending_seed);
 	bodies.reset();
 	if (rigid) bodies = std::make_unique<SandBodies>(world.get(), physics_scale);
@@ -87,6 +92,21 @@ void SandWorld::fill_rect(int x0, int y0, int x1, int y1, int m, double prob) { 
 void SandWorld::explode(int x, int y, int r, double power) { if (world) world->explode(x, y, r, power); }
 void SandWorld::ignite(int x, int y, int r) { if (world) world->igniteArea(x, y, r); }
 int SandWorld::zap(int x, int y) { return world ? world->zap(x, y) : 0; }
+void SandWorld::shoot(double x, double y, double vx, double vy, int material, int max_bounces, int burn) { if (world && valid_mat(material)) world->shoot(x, y, vx, vy, material, max_bounces, burn); }
+void SandWorld::set_bounce(int m, double e, double f) { if (world && valid_mat(m)) { world->BT.e[m] = e; world->BT.f[m] = f; } }
+void SandWorld::set_stain_bounce(int m, double e, double f) { if (world && valid_mat(m)) { world->BT.stainE[m] = e; world->BT.stainF[m] = f; } }
+Dictionary SandWorld::get_bounce(int m) const { Dictionary d; if (world && m >= 0 && m < world->M.N) { d["e"] = world->BT.e[m]; d["f"] = world->BT.f[m]; d["stain_e"] = world->BT.stainE[m]; d["stain_f"] = world->BT.stainF[m]; } return d; }
+void SandWorld::stain(int x, int y, int r, int m, int amount) {
+	if (!world || !valid_mat(m)) return;
+	for (int yy = y - r; yy <= y + r; yy++) for (int xx = x - r; xx <= x + r; xx++) {
+		if (xx < 0 || yy < 0 || xx >= world->W || yy >= world->H || (xx - x) * (xx - x) + (yy - y) * (yy - y) > r * r) continue;
+		const int j = yy * world->W + xx; if (world->M.kindOf[world->mat[j]] != 3) continue;
+		world->stainM[j] = (uint8_t)m; world->stainA[j] = (uint8_t)std::max(0, std::min(255, amount));
+	}
+	world->markRect(x - r, y - r, x + r, y + r);
+}
+void SandWorld::set_bounce_enabled(bool on) { if (world) world->BT.on = on; }
+bool SandWorld::is_bounce_enabled() const { return world && world->BT.on; }
 void SandWorld::wake_all() { if (world) world->wakeAll(); }
 
 int SandWorld::material_id(const String &id) const { return world ? world->M.id(std::string(id.utf8().get_data())) : -1; }
@@ -229,6 +249,8 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_materials_path"), &SandWorld::get_materials_path);
 	ClassDB::bind_method(D_METHOD("set_reactions_path", "p"), &SandWorld::set_reactions_path);
 	ClassDB::bind_method(D_METHOD("get_reactions_path"), &SandWorld::get_reactions_path);
+	ClassDB::bind_method(D_METHOD("set_bounce_path", "p"), &SandWorld::set_bounce_path);
+	ClassDB::bind_method(D_METHOD("get_bounce_path"), &SandWorld::get_bounce_path);
 	ClassDB::bind_method(D_METHOD("set_running", "v"), &SandWorld::set_running);
 	ClassDB::bind_method(D_METHOD("is_running"), &SandWorld::is_running);
 	ClassDB::bind_method(D_METHOD("set_auto_draw", "v"), &SandWorld::set_auto_draw);
@@ -242,6 +264,7 @@ void SandWorld::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "res", PROPERTY_HINT_RANGE, "1,4,1"), "set_res", "get_res");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "materials_path", PROPERTY_HINT_FILE, "*.json"), "set_materials_path", "get_materials_path");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "reactions_path", PROPERTY_HINT_FILE, "*.json"), "set_reactions_path", "get_reactions_path");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "bounce_path", PROPERTY_HINT_FILE, "*.json"), "set_bounce_path", "get_bounce_path");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "running"), "set_running", "is_running");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_draw"), "set_auto_draw", "get_auto_draw");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cell_size"), "set_cell_size", "get_cell_size");
@@ -258,6 +281,13 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("explode", "x", "y", "radius", "power"), &SandWorld::explode);
 	ClassDB::bind_method(D_METHOD("ignite", "x", "y", "radius"), &SandWorld::ignite);
 	ClassDB::bind_method(D_METHOD("zap", "x", "y"), &SandWorld::zap);
+	ClassDB::bind_method(D_METHOD("shoot", "x", "y", "vx", "vy", "material", "max_bounces", "burn"), &SandWorld::shoot, DEFVAL(-1), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_bounce", "material", "e", "f"), &SandWorld::set_bounce);
+	ClassDB::bind_method(D_METHOD("set_stain_bounce", "material", "e", "f"), &SandWorld::set_stain_bounce);
+	ClassDB::bind_method(D_METHOD("get_bounce", "material"), &SandWorld::get_bounce);
+	ClassDB::bind_method(D_METHOD("set_bounce_enabled", "on"), &SandWorld::set_bounce_enabled);
+	ClassDB::bind_method(D_METHOD("is_bounce_enabled"), &SandWorld::is_bounce_enabled);
+	ClassDB::bind_method(D_METHOD("stain", "x", "y", "radius", "material", "amount"), &SandWorld::stain, DEFVAL(255));
 	ClassDB::bind_method(D_METHOD("wake_all"), &SandWorld::wake_all);
 	ClassDB::bind_method(D_METHOD("material_id", "id"), &SandWorld::material_id);
 	ClassDB::bind_method(D_METHOD("material_ids"), &SandWorld::material_ids);
