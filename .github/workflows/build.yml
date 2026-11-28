@@ -9,7 +9,7 @@ jobs:
       - name: 원본 JS와 같은지 시험
         run: sh tests/run_compare.sh
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04   # 리눅스 라이브러리가 오래된 리눅스에서도 돌게(glibc 낮은 쪽에서 빌드)
     strategy:
       matrix:
         include:
@@ -59,3 +59,70 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add project/bin
           git diff --cached --quiet || (git commit -m "빌드된 라이브러리 갱신 [skip ci]" && git push)
+
+  # 휴대폰에 바로 설치하는 APK를 만들어 "latest" 릴리스에 올린다(디버그 서명)
+  apk:
+    needs: [build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GODOT_VER: 4.5.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: arts
+          pattern: sandsim-*
+          merge-multiple: true
+      - run: cp arts/* project/bin/
+      - name: Godot와 내보내기 템플릿 받기
+        run: |
+          curl -sL -o godot.zip https://github.com/godotengine/godot-builds/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_linux.x86_64.zip
+          unzip -q godot.zip && mv Godot_v${GODOT_VER}-stable_linux.x86_64 godot
+          curl -sL -o t.tpz https://github.com/godotengine/godot-builds/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_export_templates.tpz
+          T=~/.local/share/godot/export_templates/${GODOT_VER}.stable; mkdir -p $T
+          unzip -q -j t.tpz templates/android_debug.apk templates/android_release.apk templates/version.txt -d $T
+          ls $T
+      # 서명 키는 실행마다 바뀌면 휴대폰에서 "업데이트" 설치가 안 되므로 캐시에 보관해 계속 같은 키를 쓴다
+      - uses: actions/cache@v4
+        with:
+          path: ~/debug.keystore
+          key: sandsim-debug-keystore-v1
+      - name: 서명 키·편집기 설정
+        run: |
+          [ -f ~/debug.keystore ] || keytool -genkeypair -v -keystore ~/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.5.tres <<EOT
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME_17_X64"
+          export/android/debug_keystore = "$HOME/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOT
+          sed -i 's/^          //' ~/.config/godot/editor_settings-4.5.tres
+          cat ~/.config/godot/editor_settings-4.5.tres
+      - name: APK 내보내기
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /home/runner/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p build
+          cd project
+          ../godot --headless --import || true
+          ../godot --headless --export-debug "Android" ../build/sandsim.apk
+          ls -la ../build
+          test -s ../build/sandsim.apk
+      - name: 릴리스에 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest build/sandsim.apk --title "모래 시뮬 APK (최신)" --latest --target "$GITHUB_SHA" \
+            --notes "휴대폰에서 sandsim.apk를 눌러 받은 뒤 설치하세요. 커밋 ${GITHUB_SHA::7}에서 자동으로 만든 디버그 빌드입니다."

@@ -5,3 +5,4 @@ godot-cpp
 .sconsign*.dblite
 project/.godot/
 project/tests/dbg*.gd
+build/
