@@ -65,6 +65,26 @@ struct BounceTune {
 	double stainE[256], stainF[256];   // 벽에 묻은 것(물·기름·점액·피·불)별 배수
 	BounceTune() { for (int i = 0; i < 256; i++) { e[i] = 0; f[i] = 0.5; stainE[i] = 1; stainF[i] = 1; } }
 };
+// ---- 무기(쏘는 것) ----  weapons.json에서 읽는다. 모양: 0 알갱이(물질 입자) 1 탄(날아가며 튕기는 물체) 2 광선
+struct Weapon {
+	std::string id, name; int kind = 1;
+	double speed = 6, spread = 0.03; int pellets = 1; double grav = 1, drag = 0;
+	double size = 0.5; double e = 0.5, f = 0.3; int bounces = 3; int life = 300;
+	double ricochet = 90;        // 벽에 닿는 각(벽 면 기준, 도)이 이 값 이하일 때만 튕김. 그보다 수직이면 박히거나 멈춤
+	double stickDur = -1;        // 단단함이 이 값 이하인 벽에는 박힘(표창 등). -1이면 안 박힘
+	int stuckLife = 600;
+	double dig = -1; double digR = 0; double digLoss = 0.1;   // 단단함 ≤ dig인 칸은 파고 지나감(digR 반경), 팔 때마다 속도 손실
+	int mat = -1; double splatR = 0;   // 끈끈이: 닿으면 이 물질을 splatR 반경으로 바르고 사라짐
+	double explodeR = 0, explodeP = 0; bool explodeOnHit = false; int fuse = -1;
+	bool zapOnEnd = false, ignite = false; int trail = -1; double trailP = 0;
+	double damage = 1;
+	int color[3] = { 255, 255, 255 }; int shape = 0;   // 0 동그라미 1 별(표창) 2 톱니 3 줄(총알)
+	// 광선
+	double beamLen = 400; int reflect = 6; std::vector<int> mirrors; double heat = 0.5; double cut = -1;
+	double rate = 8, power = 1;
+};
+struct Proj { double x, y, vx, vy, r; int w, bounces, life, fuse; bool stuck; double ang; };
+struct BeamSeg { double x0, y0, x1, y1; int w, ttl; };
 struct ExplReq { int x, y; double r, p; std::string by; };
 
 class World {
@@ -80,7 +100,12 @@ public:
 	void igniteArea(int cx, int cy, int r);
 	void explode(int cx, int cy, int r, double p, const std::string &by = "", bool absorb = true, bool fire = true);
 	int zap(int cx, int cy, int maxCells = -1);
-	bool loadBounce(const std::string &json, std::string &err);   // 튕김 표 읽기(성공하면 켜짐)
+	bool loadBounce(const std::string &json, std::string &err);
+	bool loadWeapons(const std::string &json, std::string &err);
+	int weaponIndex(const std::string &id) const;
+	void fire(int w, double x, double y, double dx, double dy, double power, double size);   // 무기 하나를 한 번 쏨(dx,dy = 방향)
+	std::vector<Weapon> weapons; std::vector<Proj> projs; std::vector<BeamSeg> beams;
+	std::function<void(int, int, double, double, double)> hookProjHit;   // 탄이 강체 등에 맞음(x, y, vx, vy, 피해)   // 튕김 표 읽기(성공하면 켜짐)
 	void shoot(double x, double y, double vx, double vy, int m, int maxBounces = -1, int burnT = 0);   // 물질 한 알을 쏨(입자로 날아가 튕기거나 쌓임)
 	bool ignite(int x, int y);
 	void clear();
@@ -181,6 +206,12 @@ private:
 	bool gasCan(int m, int j);
 	void altGas(int i, int x, int y, int m);
 	bool bounceOff(Particle &pt, int ix, int iy);
+	bool surfaceNormal(int ix, int iy, double vx, double vy, double &nx, double &ny);
+	double wallE(int j);   // 벽 칸의 탄성(재질·상태)
+	double wallF(int j);
+	void updateProjs();
+	void beam(int w, double x, double y, double dx, double dy, double power);
+	bool projSolid(int x, int y);
 	void altFire(int i, int x, int y, int m);
 	void altLiquid(int i, int x, int y, int m);
 	void liquidStep(int i, int x, int y, int m);

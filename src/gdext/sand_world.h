@@ -34,6 +34,8 @@ public:
 	String get_materials_path() const { return materials_path; }
 	void set_reactions_path(const String &p) { reactions_path = p; }
 	String get_reactions_path() const { return reactions_path; }
+	void set_weapons_path(const String &p) { weapons_path = p; }
+	String get_weapons_path() const { return weapons_path; }
 	void set_bounce_path(const String &p) { bounce_path = p; }
 	String get_bounce_path() const { return bounce_path; }
 	void set_running(bool v) { running = v; }
@@ -80,6 +82,10 @@ public:
 	void set_stain_bounce(int material, double e, double f);
 	Dictionary get_bounce(int material) const;
 	void set_bounce_enabled(bool on);
+	// 무기
+	Array weapon_list() const;
+	bool fire(const String &weapon, double x, double y, double dx, double dy, double power = 1.0, double size = 1.0);
+	int get_projectile_count() const;
 	void stain(int x, int y, int radius, int material, int amount = 255);   // 벽(단단한 칸)에 물·기름·점액 등을 묻힘
 	bool is_bounce_enabled() const;
 	void wake_all();
@@ -122,7 +128,8 @@ private:
 	int grid_width = 600, grid_height = 340, res = 1;
 	String materials_path = "res://sandsim/data/materials.json";
 	String reactions_path = "res://sandsim/data/reactions.json";
-	String bounce_path = "res://sandsim/data/bounce.json";   // 비우면 튕김 없음(원본과 같은 움직임)
+	String bounce_path = "res://sandsim/data/bounce.json";
+	String weapons_path = "res://sandsim/data/weapons.json";   // 비우면 튕김 없음(원본과 같은 움직임)
 	bool running = true, auto_draw = true;
 	float cell_size = 1.0f;
 	uint32_t pending_seed = 0;

@@ -1331,6 +1331,9 @@ void World::step() {
 	if (!bolts.empty()) stepBolts();
 	while (!explQueue.empty() && ne < 40) { const ExplReq e = explQueue.front(); explQueue.erase(explQueue.begin()); explode(e.x, e.y, (int)std::max(e.r, 1.0), jsround(e.p * 10) / 10, e.by); ne++; }
 	updateParticles();
+	if (!projs.empty()) updateProjs();
+	for (int n = (int)beams.size() - 1; n >= 0; n--) if (--beams[n].ttl <= 0) beams.erase(beams.begin() + n);
+	if (!boltFx.empty()) { size_t o = 0; for (size_t q = 0; q + 1 < boltFx.size(); q += 2) if (--boltFx[q + 1] > 0) { boltFx[o++] = boltFx[q]; boltFx[o++] = boltFx[q + 1]; } boltFx.resize(o); }
 	lastActiveCells = cells; lastActiveChunks = chunks;
 }
 
@@ -1410,11 +1413,35 @@ void World::render(uint8_t *data) {
 		const int p = (y * W + x) * 4; const auto &col = M.color[pt.m];
 		data[p] = (uint8_t)std::min(255, col[0] + 60); data[p + 1] = (uint8_t)std::min(255, col[1] + 60); data[p + 2] = (uint8_t)std::min(255, col[2] + 60);
 	}
+	auto put = [&](int x, int y, int r, int g, int b) { if (x < 0 || y < 0 || x >= W || y >= H) return; const int p = (y * W + x) * 4; data[p] = (uint8_t)r; data[p + 1] = (uint8_t)g; data[p + 2] = (uint8_t)b; };
+	for (size_t q = 0; q + 1 < boltFx.size(); q += 2) { const int j = boltFx[q]; put(j % W, j / W, 200, 230, 255); }   // 전기 줄기
+	for (auto &bm : beams) {   // 광선
+		const Weapon &w = weapons[bm.w]; const double L = std::hypot(bm.x1 - bm.x0, bm.y1 - bm.y0);
+		for (double t = 0; t <= L; t += 0.5) { const double f = L > 0 ? t / L : 0; const int x = (int)std::floor(bm.x0 + (bm.x1 - bm.x0) * f), y = (int)std::floor(bm.y0 + (bm.y1 - bm.y0) * f); put(x, y, w.color[0], w.color[1], w.color[2]); }
+	}
+	for (auto &pr : projs) {   // 탄
+		const Weapon &w = weapons[pr.w]; const int cx = (int)std::floor(pr.x), cy = (int)std::floor(pr.y), R = (int)std::floor(pr.r);
+		const int r0 = w.color[0], g0 = w.color[1], b0 = w.color[2];
+		if (w.shape == 3) {   // 총알: 지나온 쪽으로 짧은 줄
+			const double v = std::hypot(pr.vx, pr.vy); const int L = std::min(4, (int)std::ceil(v));
+			for (int t = 0; t <= L; t++) { const double f = v > 0 ? t / v : 0; put((int)std::floor(pr.x - pr.vx * f), (int)std::floor(pr.y - pr.vy * f), t ? r0 * 2 / 3 : r0, t ? g0 * 2 / 3 : g0, t ? b0 * 2 / 3 : b0); }
+			continue;
+		}
+		for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) {
+			if (dx * dx + dy * dy > (pr.r + 0.3) * (pr.r + 0.3)) continue;
+			bool on = true;
+			if (w.shape == 1 && R >= 1) { const double a = std::atan2((double)dy, (double)dx) - pr.ang; on = (dx == 0 && dy == 0) || std::abs(std::cos(2 * a)) > 0.7; }   // 별: 네 갈래
+			if (w.shape == 2 && R >= 2) { const double a = std::atan2((double)dy, (double)dx) - pr.ang, d = std::hypot((double)dx, (double)dy); on = d < pr.r - 0.8 || std::sin(6 * a) > 0; }   // 톱니
+			if (!on) continue;
+			const double sh = (dx + dy) < 0 ? 1.15 : 0.9;
+			put(cx + dx, cy + dy, std::min(255, (int)(r0 * sh)), std::min(255, (int)(g0 * sh)), std::min(255, (int)(b0 * sh)));
+		}
+	}
 }
 void World::clear() {
 	broken.clear(); std::fill(tileDirty.begin(), tileDirty.end(), 1);
 	for (int i = 0; i < S; i++) { mat[i] = (uint8_t)AIR; life[i] = 0; burn[i] = 0; elec[i] = 0; fireT[i] = 0; }
-	bolts.clear(); particles.clear(); explQueue.clear(); markRect(0, 0, W - 1, H - 1);
+	bolts.clear(); projs.clear(); beams.clear(); boltFx.clear(); particles.clear(); explQueue.clear(); markRect(0, 0, W - 1, H - 1);
 }
 bool World::shatterSmall(const std::vector<int> &comp) {
 	if ((int)comp.size() >= 24 * RES * RES) return false;

@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 SIM_JS="${1:-original_sim_v39.js}"
-${CXX:-g++} -std=c++17 -O2 -ffp-contract=off -o /tmp/sandsim_runner scenario_runner.cpp ../src/core/sandsim.cpp ../src/core/sandsim_load.cpp
+${CXX:-g++} -std=c++17 -O2 -ffp-contract=off -o /tmp/sandsim_runner scenario_runner.cpp ../src/core/sandsim.cpp ../src/core/sandsim_load.cpp ../src/core/weapons.cpp
 fail=0
 for f in scenarios/*.json; do
   node ref_runner.js "$SIM_JS" "$f" > /tmp/ss_js.txt 2>/tmp/ss_js.err

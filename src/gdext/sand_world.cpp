@@ -31,9 +31,14 @@ bool SandWorld::setup() {
 		if (bj.is_empty()) UtilityFunctions::push_warning("SandWorld: 튕김 표를 못 읽음(튕김 없이 진행): ", bounce_path);
 		else { std::string err; CharString c = bj.utf8(); if (!world->loadBounce(std::string(c.get_data()), err)) UtilityFunctions::push_error("SandWorld: 튕김 표 오류: ", String::utf8(err.c_str())); }
 	}
+	if (!weapons_path.is_empty()) {
+		String wj = FileAccess::get_file_as_string(weapons_path);
+		if (!wj.is_empty()) { std::string err; CharString c = wj.utf8(); if (!world->loadWeapons(std::string(c.get_data()), err)) UtilityFunctions::push_error("SandWorld: 무기 표 오류: ", String::utf8(err.c_str())); }
+	}
 	if (pending_seed) world->reseed(pending_seed);
 	bodies.reset();
 	if (rigid) bodies = std::make_unique<SandBodies>(world.get(), physics_scale);
+	world->hookProjHit = [this](int x, int y, double vx, double vy, double dmg) { if (bodies) bodies->hit(x, y, vx, vy, dmg); };
 	world->hookExplode = [this](int x, int y, int r, double p) { if (bodies) bodies->onExplode(x, y, r, p); emit_signal("exploded", x, y, r, p); };
 	pixels.resize((int64_t)world->W * world->H * 4);
 	image = Image::create_empty(world->W, world->H, false, Image::FORMAT_RGBA8);
@@ -105,6 +110,20 @@ void SandWorld::stain(int x, int y, int r, int m, int amount) {
 	}
 	world->markRect(x - r, y - r, x + r, y + r);
 }
+Array SandWorld::weapon_list() const {
+	Array a; if (!world) return a;
+	for (auto &w : world->weapons) {
+		Dictionary d; d["id"] = String::utf8(w.id.c_str()); d["name"] = String::utf8(w.name.c_str()); d["kind"] = w.kind == 0 ? "grain" : w.kind == 2 ? "beam" : "proj";
+		d["rate"] = w.rate; d["power"] = w.power; d["size"] = w.size; d["color"] = Color(w.color[0] / 255.0, w.color[1] / 255.0, w.color[2] / 255.0);
+		a.push_back(d);
+	}
+	return a;
+}
+bool SandWorld::fire(const String &weapon, double x, double y, double dx, double dy, double power, double size) {
+	if (!world) return false; CharString c = weapon.utf8(); const int wi = world->weaponIndex(std::string(c.get_data())); if (wi < 0) return false;
+	world->fire(wi, x, y, dx, dy, power, size); return true;
+}
+int SandWorld::get_projectile_count() const { return world ? (int)world->projs.size() : 0; }
 void SandWorld::set_bounce_enabled(bool on) { if (world) world->BT.on = on; }
 bool SandWorld::is_bounce_enabled() const { return world && world->BT.on; }
 void SandWorld::wake_all() { if (world) world->wakeAll(); }
@@ -287,6 +306,12 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_bounce", "material"), &SandWorld::get_bounce);
 	ClassDB::bind_method(D_METHOD("set_bounce_enabled", "on"), &SandWorld::set_bounce_enabled);
 	ClassDB::bind_method(D_METHOD("is_bounce_enabled"), &SandWorld::is_bounce_enabled);
+	ClassDB::bind_method(D_METHOD("weapon_list"), &SandWorld::weapon_list);
+	ClassDB::bind_method(D_METHOD("fire", "weapon", "x", "y", "dx", "dy", "power", "size"), &SandWorld::fire, DEFVAL(1.0), DEFVAL(1.0));
+	ClassDB::bind_method(D_METHOD("get_projectile_count"), &SandWorld::get_projectile_count);
+	ClassDB::bind_method(D_METHOD("set_weapons_path", "p"), &SandWorld::set_weapons_path);
+	ClassDB::bind_method(D_METHOD("get_weapons_path"), &SandWorld::get_weapons_path);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "weapons_path", PROPERTY_HINT_FILE, "*.json"), "set_weapons_path", "get_weapons_path");
 	ClassDB::bind_method(D_METHOD("stain", "x", "y", "radius", "material", "amount"), &SandWorld::stain, DEFVAL(255));
 	ClassDB::bind_method(D_METHOD("wake_all"), &SandWorld::wake_all);
 	ClassDB::bind_method(D_METHOD("material_id", "id"), &SandWorld::material_id);

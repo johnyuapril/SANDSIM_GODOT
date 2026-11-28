@@ -14,13 +14,31 @@ var brush := 6
 var info: Label
 var status: Label
 var paused := false
-var aim_from := Vector2i(-1, -1)   # 쏘기: 누른 곳에서 끌어 놓은 방향·길이로 쏜다
+# 쏘기: 시뮬 화면을 누른 곳이 총구, 손가락을 끈 방향으로 쏜다. 누르고 있는 동안 연사
+const SCENES := 10
+var aiming := false
+var aim_origin := Vector2.ZERO   # 화면 좌표
+var aim_dir := Vector2(1, -0.3)
+var fire_acc := 0.0
+var fired_this_hold := 0
+var weapon := "ball"
+var shot_size := 1.0
+var shot_rate := 2.0
+var shot_power := 1.0
+var weapons := []
+var weapon_button: Button
+var shot_labels := {}
+var right_normal: Control
+var right_shoot: Control
+var weapon_picker: Control
+var aim_line: Line2D
 var mobile := false
 var tool_buttons := {}
 var mat_button: Button
 var size_label: Label
 var pause_button: Button
 var picker: Control           # 물질 고르기 창
+var info2: Label
 
 const TOOLS := [["붓", "paint"], ["지우개", "erase"], ["불", "fire"], ["폭발", "boom"], ["전기", "zap"], ["쏘기", "shoot"],
 	["바위", "boulder"], ["기름통", "oilbarrel"], ["가스통", "gasbarrel"], ["폭탄상자", "crate"]]
@@ -49,8 +67,6 @@ func _layout() -> void:
 	if status:
 		status.position = Vector2(sim.position.x + 4, sim.position.y + sim.get_height() * SCALE + 2)
 		status.size.x = w
-	if picker:
-		picker.size = vs
 
 func _style(color: Color) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -98,6 +114,8 @@ func _build_ui() -> void:
 	right.anchor_left = 1.0; right.anchor_right = 1.0
 	right.offset_left = -PANEL_W + 6; right.offset_right = -6
 	rootc.add_child(right)
+	right_normal = right
+	_build_shoot_panel(rootc)
 	mat_button = _button(right, "모래", func(): picker.visible = true, 110)
 	var sizes := HBoxContainer.new()
 	sizes.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -116,9 +134,9 @@ func _build_ui() -> void:
 	var scenes := HBoxContainer.new()
 	scenes.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(scenes)
-	var prev := _button(scenes, "◀", func(): load_scene((scene_no + 7) % 9 + 1))
+	var prev := _button(scenes, "◀", func(): load_scene((scene_no + SCENES - 2) % SCENES + 1))
 	prev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var next := _button(scenes, "▶", func(): load_scene(scene_no % 9 + 1))
+	var next := _button(scenes, "▶", func(): load_scene(scene_no % SCENES + 1))
 	next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info = Label.new()
 	info.add_theme_font_size_override("font_size", 20)
@@ -130,13 +148,98 @@ func _build_ui() -> void:
 	status.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
 	rootc.add_child(status)
 	_build_picker(rootc)
+	_build_weapon_picker(rootc)
+	aim_line = Line2D.new()
+	aim_line.width = 6
+	aim_line.default_color = Color(1, 1, 1, 0.7)
+	aim_line.visible = false
+	rootc.add_child(aim_line)
 	_refresh()
+
+# 오른쪽 줄(쏘기 도구일 때): 무기 고르기, 크기·연사·세기, 멈춤·비우기·장면
+func _build_shoot_panel(rootc: Control) -> void:
+	weapons = sim.weapon_list()
+	var col := _column(0)
+	col.anchor_left = 1.0; col.anchor_right = 1.0
+	col.offset_left = -PANEL_W + 6; col.offset_right = -6
+	rootc.add_child(col)
+	right_shoot = col
+	weapon_button = _button(col, "무기", func(): weapon_picker.visible = true, 100)
+	for row in [["크기", "size"], ["연사", "rate"], ["세기", "power"]]:
+		var lb := Label.new()
+		lb.add_theme_font_size_override("font_size", 20)
+		lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(lb)
+		shot_labels[row[1]] = lb
+		var h := HBoxContainer.new()
+		h.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		col.add_child(h)
+		var a := _button(h, "−", _adjust.bind(row[1], -1))
+		a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var b := _button(h, "+", _adjust.bind(row[1], 1))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(col, "비우기", func(): sim.clear())
+	var scenes := HBoxContainer.new()
+	scenes.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(scenes)
+	var prev := _button(scenes, "◀", func(): load_scene((scene_no + SCENES - 2) % SCENES + 1))
+	prev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var next := _button(scenes, "▶", func(): load_scene(scene_no % SCENES + 1))
+	next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info2 = Label.new()
+	info2.add_theme_font_size_override("font_size", 20)
+	info2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(info2)
+
+func _adjust(what: String, d: int) -> void:
+	match what:
+		"size": shot_size = clampf(snappedf(shot_size + d * 0.25, 0.25), 0.25, 4.0)
+		"rate": shot_rate = clampf(shot_rate + d * (1.0 if shot_rate < 10 or (shot_rate == 10 and d < 0) else 5.0), 1.0, 60.0)
+		"power": shot_power = clampf(snappedf(shot_power + d * 0.1, 0.1), 0.2, 3.0)
+	_refresh()
+
+func _weapon_info(id: String) -> Dictionary:
+	for w in weapons:
+		if w.id == id: return w
+	return {}
+
+func _pick_weapon(id: String) -> void:
+	weapon = id
+	var w := _weapon_info(id)
+	shot_rate = float(w.get("rate", 4)); shot_size = 1.0; shot_power = 1.0
+	tool = "shoot"
+	weapon_picker.visible = false
+	_refresh()
+
+# 무기 고르기: 화면을 덮는 큰 격자
+func _build_weapon_picker(rootc: Control) -> void:
+	weapon_picker = ColorRect.new()
+	(weapon_picker as ColorRect).color = Color(0, 0, 0, 0.8)
+	weapon_picker.visible = false
+	weapon_picker.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rootc.add_child(weapon_picker)
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	grid.set_anchors_preset(Control.PRESET_FULL_RECT)
+	grid.offset_left = 40; grid.offset_right = -40; grid.offset_top = 40; grid.offset_bottom = -40
+	weapon_picker.add_child(grid)
+	for w in weapons:
+		var c: Color = w.color
+		var b := _button(grid, w.name, _pick_weapon.bind(w.id))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_stylebox_override("normal", _style(c.darkened(0.45)))
+		b.add_theme_stylebox_override("hover", _style(c.darkened(0.3)))
+		b.add_theme_stylebox_override("pressed", _style(c))
+	_button(grid, "닫기", func(): weapon_picker.visible = false)
 
 # 물질 고르기: 화면을 덮는 큰 격자. 고르면 닫힌다
 func _build_picker(rootc: Control) -> void:
 	picker = ColorRect.new()
 	(picker as ColorRect).color = Color(0, 0, 0, 0.75)
 	picker.visible = false
+	picker.set_anchors_preset(Control.PRESET_FULL_RECT)
 	rootc.add_child(picker)
 	var grid := GridContainer.new()
 	grid.columns = 6
@@ -186,14 +289,24 @@ func _refresh() -> void:
 		tool_buttons[k].add_theme_stylebox_override("normal", _style(Color(0.3, 0.45, 0.75) if on else Color(0.22, 0.23, 0.28)))
 	size_label.text = "붓 크기 %d" % brush
 	pause_button.text = "계속" if paused else "멈춤"
-	info.text = "장면 %d / 9" % scene_no
+	info.text = "장면 %d / %d" % [scene_no, SCENES]
+	if right_shoot:
+		right_shoot.visible = tool == "shoot"
+		right_normal.visible = tool != "shoot"
+		var w := _weapon_info(weapon)
+		weapon_button.text = "무기\n" + str(w.get("name", weapon))
+		weapon_button.add_theme_stylebox_override("normal", _style((w.get("color", Color.GRAY) as Color).darkened(0.45)))
+		shot_labels["size"].text = "크기 ×%.2f" % shot_size
+		shot_labels["rate"].text = "연사 %d발/초" % int(shot_rate)
+		shot_labels["power"].text = "세기 ×%.1f" % shot_power
+		info2.text = info.text
 
 func cell_at(p: Vector2) -> Vector2i:
 	var q := (p - sim.position) / SCALE
 	return Vector2i(floori(q.x), floori(q.y))
 
 func in_sim(p: Vector2) -> bool:
-	if picker and picker.visible: return false
+	if (picker and picker.visible) or (weapon_picker and weapon_picker.visible): return false
 	var c := cell_at(p)
 	return c.x >= 0 and c.y >= 0 and c.x < sim.get_width() and c.y < sim.get_height()
 
@@ -207,21 +320,18 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_C:
 				sim.clear()
 			KEY_ESCAPE:
-				picker.visible = false
+				picker.visible = false; weapon_picker.visible = false
 			_:
 				if e.keycode >= KEY_1 and e.keycode <= KEY_9:
 					load_scene(e.keycode - KEY_0)
+				elif e.keycode == KEY_0:
+					load_scene(10)
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and tool == "shoot":
-		var c := cell_at(e.position)
 		if e.pressed and in_sim(e.position):
-			aim_from = c
-		elif not e.pressed and aim_from.x >= 0:
-			var v := Vector2(c - aim_from) / 6.0
-			if v.length() < 0.5: v = Vector2(4, -1)
-			v = v.limit_length(9.0)
-			for k in 6:   # 한 줌(6알)을 조금씩 흩어서
-				sim.shoot(aim_from.x, aim_from.y, v.x * randf_range(0.9, 1.1), v.y * randf_range(0.9, 1.1), M(brush_mat))
-			aim_from = Vector2i(-1, -1)
+			aiming = true; aim_origin = e.position; fire_acc = 0.0; fired_this_hold = 0
+		elif not e.pressed and aiming:
+			aiming = false; aim_line.visible = false
+			if fired_this_hold == 0: _fire_once()   # 끌지 않고 톡 누르면 마지막 방향으로 한 발
 		return
 	if e is InputEventMouseButton and e.pressed:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -240,7 +350,36 @@ func _unhandled_input(e: InputEvent) -> void:
 				"gasbarrel": sim.add_barrel(c.x, c.y, M("fgas"))
 				"crate": sim.add_crate(c.x, c.y)
 
+func _fire_once() -> void:
+	var c := (aim_origin - sim.position) / SCALE
+	var w := _weapon_info(weapon)
+	if w.get("kind", "") == "grain":
+		var m := M(brush_mat)
+		var n := maxi(1, int(round(6 * shot_size)))
+		for k in n:
+			var d := aim_dir.rotated(randf_range(-0.08, 0.08))
+			sim.shoot(c.x, c.y, d.x * 5.0 * shot_power * randf_range(0.9, 1.1), d.y * 5.0 * shot_power * randf_range(0.9, 1.1), m)
+	else:
+		sim.fire(weapon, c.x, c.y, aim_dir.x, aim_dir.y, shot_power, shot_size)
+	fired_this_hold += 1
+
+func _update_aim(dt: float) -> void:
+	if not aiming:
+		return
+	var p := get_viewport().get_mouse_position()
+	var v := p - aim_origin
+	if v.length() > 14:   # 손가락을 끈 방향 = 쏘는 방향
+		aim_dir = v.normalized()
+		fire_acc += dt * shot_rate
+		while fire_acc >= 1.0:
+			fire_acc -= 1.0
+			_fire_once()
+	aim_line.visible = true
+	aim_line.points = PackedVector2Array([aim_origin, aim_origin + aim_dir * (60 + 50 * shot_power)])
+	aim_line.default_color = (_weapon_info(weapon).get("color", Color.WHITE) as Color).lightened(0.3)
+
 func _process(_dt: float) -> void:
+	_update_aim(_dt)
 	var p := get_viewport().get_mouse_position()
 	var c := cell_at(p)
 	if not in_sim(p):
@@ -251,9 +390,9 @@ func _process(_dt: float) -> void:
 		sim.paint(c.x, c.y, brush, m, 1.0 if kind == "static" else 0.5)
 	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and tool == "erase"):
 		sim.paint(c.x, c.y, brush, sim.material_id("air"))
-	status.text = "%d fps · 입자 %d · 강체 %d" % [Engine.get_frames_per_second(), sim.get_particle_count(), sim.get_body_count()]
+	status.text = "%d fps · 입자 %d · 탄 %d · 강체 %d" % [Engine.get_frames_per_second(), sim.get_particle_count(), sim.get_projectile_count(), sim.get_body_count()]
 	if not mobile:
-		status.text += "   (PC: 1~9 장면 · 스페이스 멈춤 · . 한 단계 · C 비우기 · 휠 붓 크기 · 오른쪽 클릭 지우기)"
+		status.text += "   (PC: 1~9·0 장면 · 스페이스 멈춤 · . 한 단계 · C 비우기 · 휠 붓 크기 · 오른쪽 클릭 지우기)"
 
 # ---- 장면 ----
 func M(id: String) -> int:
@@ -332,4 +471,25 @@ func load_scene(n: int) -> void:
 			sim.stain(130 + 6 * 56, 200, 80, M("slime"))   # 점액 묻은 강철
 			sim.stain(130 + 7 * 56, 200, 80, M("oil"))     # 기름 묻은 강철
 			box(20, H - 50, 110, H - 21, "water")
-			brush_mat = "gravel"; tool = "shoot"; _refresh()
+			brush_mat = "gravel"; weapon = "grain"; tool = "shoot"; _refresh()
+		10: # 시험장: 여러 물질로 만든 벽·발판·구조물. 무기·튕김·탱탱볼·끈끈이를 한곳에서 시험
+			box(20, H - 60, 110, H - 21, "water")                 # 물웅덩이(물수제비·광선)
+			box(120, 150, 134, H - 21, "rock")                    # 바위 기둥
+			box(150, 200, 270, 205, "wood")                       # 나무 발판과 기둥
+			box(155, 206, 160, H - 21, "wood"); box(260, 206, 265, H - 21, "wood")
+			box(175, 186, 245, 199, "sand")                       # 발판 위 모래 더미
+			box(290, 110, 293, H - 21, "glass")                   # 유리판(광선 반사, 총알에 깨짐)
+			for k in range(100):                                  # 강철 비탈(도탄): 아래 기둥으로 받침
+				box(310 + k, 250 - k / 2, 310 + k, 253 - k / 2, "steel")
+			box(310, 250, 314, H - 41, "steel"); box(405, 202, 409, H - 41, "steel")
+			box(8, 60, W - 9, 63, "steel")                        # 강철 천장(양옆 벽에 붙음, 위로 쏘면 튕김)
+			box(330, H - 40, 420, H - 21, "lavarock")             # 용암석 바닥
+			box(440, 240, 480, H - 21, "ice")                     # 얼음 덩어리(미끄럽고 잘 튐)
+			box(490, 270, 580, H - 21, "dirtwall")                # 흙벽 둔덕(표창이 박힘, 톱날이 팜)
+			box(520, 110, 527, 269, "steel")                      # 점액 묻은 강철판(달라붙음, 흙벽 위에 섬)
+			sim.stain(523, 170, 70, M("slime"))
+			box(555, 110, 562, 269, "steel")                      # 기름 묻은 강철판(미끄러짐)
+			sim.stain(558, 170, 70, M("oil"))
+			box(8, 120, 100, 126, "glass")                        # 왼벽에 붙은 유리 선반과 나무 상자
+			box(40, 100, 70, 119, "wood")
+			weapon = "ball"; shot_rate = 2; tool = "shoot"; _refresh()
