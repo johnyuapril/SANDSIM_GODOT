@@ -4,7 +4,7 @@ extends SceneTree
 var game
 var f := 0
 var out := "/tmp"
-var plan := [[30, {}], [40, {"right": true}], [20, {"right": true, "jump": true}], [16, {"right": true}], [30, {"left": true}], [30, {}]]
+var plan := [[30, {}], [40, {"right": true}], [20, {"right": true, "jump": true}], [16, {"right": true}], [30, {"left": true}], [90, {}], [40, {}]]
 var step := 0
 var left := 0
 
@@ -21,6 +21,13 @@ func _tick() -> void:
 	if f == 2:
 		var e = Enemy.make(game.T, "crawler", game.player.x + 40, game.player.y)
 		game.enemies.append(e)
+		for t in [["flyer", 60, -20], ["gunner", 80, -6]]:
+			var e2 = Enemy.make(game.T, t[0], game.player.x + t[1], game.player.y + t[2])
+			game.enemies.append(e2)
+		game.medkits.append(game.player.center() + Vector2(20, 3))
+	if step == plan.size() - 1 and left == 89:
+		var ex: Rect2 = game.stage.exit_rect
+		game.player.x = ex.position.x - 30; game.player.y = ex.end.y - 14
 	if left <= 0:
 		if step >= plan.size(): quit(); return
 		left = plan[step][0]; game.test_input = plan[step][1]; step += 1
@@ -35,3 +42,4 @@ func _tick() -> void:
 		var c := img.get_region(r)
 		c.resize(720, 420, Image.INTERPOLATE_NEAREST)
 		c.save_png("%s/s%d.png" % [out, step])
+		img.save_png("%s/full%d.png" % [out, step])

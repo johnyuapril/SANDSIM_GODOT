@@ -123,6 +123,8 @@ void fragment() {
 """
 
 # 지형 그림: 엔진이 칸마다 흔든 밝기(자글거림)를 같은 물질끼리 고르게 펴고, 큰 결 무늬와 윗면 밝음·아랫면 그늘을 넣는다
+const TILE_MATS := ["rock", "dirtwall", "bedrock", "wood", "steel", "ice", "glass", "lavarock"]
+
 const TERRAIN_SHADER := """
 shader_type canvas_item;
 uniform vec2 view_pos;
@@ -134,6 +136,17 @@ float vnoise(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 uniform vec3 gas_cols[8];
+// 지형 그림: 8가지 물질 무늬(128x128점씩 가로로 이어 붙인 한 장), 한 칸에 2점
+uniform sampler2D tile_tex : filter_nearest, repeat_enable;
+uniform vec3 tile_cols[8];
+uniform float tile_gain[8];
+uniform sampler2D moss_tex : filter_nearest, repeat_enable;   // 56x7점, 바위·흙 윗면
+uniform sampler2D back_tex : filter_nearest;                  // 뒷배경
+uniform float back_gain = 1.0;
+float near_col(vec3 c, vec3 k) {
+	float t = dot(c, k) / max(dot(k, k), 0.0001);
+	return step(0.8, t) * step(t, 1.2) * step(distance(c, k * t), 0.04);
+}
 float airy(vec3 c) { return 1.0 - step(0.03, distance(c, air_col)); }
 // 기체(연기·그을음·증기·가스): 엔진 그림에서 색으로 알아본다. 밝기를 ±14% 흔들어 그리므로 너그럽게 비교
 float gassy(vec3 c) {
@@ -152,8 +165,10 @@ void fragment() {
 	float is_gas = gassy(c);
 	if (airy(c) > 0.5 || is_gas > 0.5) {
 		// 빈 곳: 아주 어두운 뒷벽 무늬 + 기체는 둘레로 흐린 안개처럼
-		float n = vnoise(cell / 26.0) * 0.6 + vnoise(cell / 8.0) * 0.4;
-		vec3 bg = air_col * (0.75 + 0.55 * n);
+		// 뒷배경 그림: 천천히 따라오는 먼 동굴 벽 (좌우는 거울처럼 이어 붙임)
+		float bu = cell.x * 0.45 / 418.0;
+		float bm = mod(bu, 2.0); bu = bm < 1.0 ? bm : 2.0 - bm;
+		vec3 bg = texture(back_tex, vec2(bu, clamp(cell.y / 380.0, 0.0, 1.0))).rgb * back_gain;
 		vec3 fog = vec3(0.0); float fw = 0.0;
 		for (int y = -3; y <= 3; y++) {
 			for (int x = -3; x <= 3; x++) {
@@ -180,6 +195,30 @@ void fragment() {
 		vec3 base = acc / w;
 		float n = vnoise(cell / 10.0) * 0.5 + vnoise(cell / 3.5) * 0.3 + vnoise(cell / 30.0) * 0.2;
 		base *= 0.86 + n * 0.28;
+		// 물질별 그림 무늬
+		int ti = -1; float best = 0.016;
+		for (int i = 0; i < 8; i++) {
+			vec3 k = tile_cols[i];
+			float t = dot(c, k) / max(dot(k, k), 0.0001);
+			float d = distance(c, k * t);
+			if (t > 0.8 && t < 1.2 && d < best) { best = d; ti = i; }
+		}
+		if (ti >= 0) {
+			vec2 tc = fract(cell / 64.0);
+			base = texture(tile_tex, vec2((float(ti) + tc.x) / 8.0, tc.y)).rgb * tile_gain[ti];
+			// 바위(0)·흙벽(1) 윗면엔 이끼
+			if (ti <= 1) {
+				float depth = -1.0;
+				for (int k = 1; k <= 4; k++) {
+					if (depth < 0.0 && airy(texture(TEXTURE, UV - vec2(0.0, px.y * float(k))).rgb) > 0.5) depth = float(k - 1);
+				}
+				if (depth >= 0.0) {
+					float dy = (depth + fract(cell.y)) * 2.0 / 7.0;
+					vec4 mc = texture(moss_tex, vec2(cell.x * 2.0 / 56.0, dy));
+					if (dy < 1.0 && mc.a > 0.5) base = mc.rgb * 0.8;
+				}
+			}
+		}
 		float up1 = airy(texture(TEXTURE, UV - vec2(0.0, px.y)).rgb);
 		float up2 = airy(texture(TEXTURE, UV - vec2(0.0, px.y * 2.0)).rgb);
 		float dn1 = airy(texture(TEXTURE, UV + vec2(0.0, px.y)).rgb);
@@ -288,6 +327,30 @@ func setup(g) -> void:
 		var col: Color = game.sim.material_info(mid).get("color", Color(0, 0, 0)) if mid >= 0 else Color(-9, -9, -9)
 		gc.append(Vector3(col.r, col.g, col.b))
 	terrain_mat.set_shader_parameter("gas_cols", gc)
+	# 지형 그림: 물질 색과 그림 평균 밝기를 맞춘다
+	var atlas: Texture2D = load("res://art/terrain.png")
+	var aimg := atlas.get_image()
+	var cols := PackedVector3Array(); var gains := PackedFloat32Array()
+	for i in TILE_MATS.size():
+		var mid: int = game.sim.material_id(TILE_MATS[i])
+		var mc: Color = game.sim.material_info(mid).get("color", Color(0, 0, 0)) if mid >= 0 else Color(-9, -9, -9)
+		cols.append(Vector3(mc.r, mc.g, mc.b))
+		var sum := 0.0; var n := 0
+		for yy in range(0, 128, 4):
+			for xx in range(0, 128, 4):
+				sum += aimg.get_pixel(i * 128 + xx, yy).get_luminance(); n += 1
+		gains.append(clampf(mc.get_luminance() / maxf(sum / n, 0.01), 0.3, 1.6) * 0.95)
+	terrain_mat.set_shader_parameter("tile_tex", atlas)
+	terrain_mat.set_shader_parameter("tile_cols", cols)
+	terrain_mat.set_shader_parameter("tile_gain", gains)
+	terrain_mat.set_shader_parameter("moss_tex", load("res://art/moss.png"))
+	var back: Texture2D = load("res://art/backdrop.png")
+	var bimg := back.get_image(); var bs := 0.0
+	for yy in range(0, bimg.get_height(), 5):
+		for xx in range(0, bimg.get_width(), 5): bs += bimg.get_pixel(xx, yy).get_luminance()
+	bs /= float(ceili(bimg.get_height() / 5.0) * ceili(bimg.get_width() / 5.0))
+	terrain_mat.set_shader_parameter("back_tex", back)
+	terrain_mat.set_shader_parameter("back_gain", 0.085 / maxf(bs, 0.01))
 	mul_mat.set_shader_parameter("gas_cols", gc)
 	add_mat.set_shader_parameter("gas_cols", gc)
 	for m in [mul_mat, add_mat]:

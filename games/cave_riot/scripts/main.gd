@@ -364,14 +364,12 @@ func _draw_actors() -> void:
 	var cv := actors
 	# 출구
 	var ex: Rect2 = stage.exit_rect
-	var pulse := 0.5 + 0.5 * sin(frame * 0.08)
-	cv.draw_rect(ex, Color(0.3, 0.9, 1.0, 0.18 + 0.12 * pulse))
-	cv.draw_rect(ex, Color(0.5, 1, 1, 0.8), false, 0.8)
-	# 구급상자
+	var es := TEX_EXIT.get_size() * DOT
+	cv.draw_texture_rect(TEX_EXIT, Rect2(Vector2(ex.get_center().x - es.x * 0.5, ex.end.y - es.y + 1), es), false)
+	# 구급상자 (살짝 떠서 흔들림)
 	for m in medkits:
-		cv.draw_rect(Rect2(m - Vector2(2.5, 2.5), Vector2(5, 5)), Color(0.9, 0.95, 0.9))
-		cv.draw_rect(Rect2(m - Vector2(0.6, 1.8), Vector2(1.2, 3.6)), Color(0.9, 0.15, 0.15))
-		cv.draw_rect(Rect2(m - Vector2(1.8, 0.6), Vector2(3.6, 1.2)), Color(0.9, 0.15, 0.15))
+		var bob := sin(frame * 0.06 + m.x) * 0.5
+		cv.draw_texture_rect_region(TEX_ITEMS, Rect2(m + Vector2(-3.2, -3.2 + bob), Vector2(6.4, 6.4)), Rect2(0, 0, 16, 16))
 	for e in enemies:
 		if e.alive: _draw_enemy(cv, e)
 	if player.alive: _draw_player(cv)
@@ -385,16 +383,15 @@ func _draw_actors() -> void:
 		cv.draw_line(a - Vector2(0, 5), a - Vector2(0, 2), col, 0.5)
 		cv.draw_line(a + Vector2(0, 2), a + Vector2(0, 5), col, 0.5)
 
-func _tint(c: Color, m: Mover) -> Color:
-	if m.hurt_flash > 0: return c.lerp(Color.WHITE, 0.7)
-	if m.burn > 0 and (frame / 3) % 2 == 0: return c.lerp(Color(1, 0.5, 0.1), 0.5)
-	return c
-
 # 그림 한 점 = 0.5칸 (캐릭터는 칸의 2배 해상도)
 const DOT := 0.5
 const TEX_PLAYER: Texture2D = preload("res://art/player.png")    # 24x29 칸 13장: 서기2 달리기6 오름 떨어짐 헤엄2 맞음
 const TEX_WEAPONS: Texture2D = preload("res://art/weapons.png")  # 28x11 칸 5장
 const TEX_CRAWLER: Texture2D = preload("res://art/crawler.png")  # 29x16 칸 4장
+const TEX_MOTH: Texture2D = preload("res://art/moth.png")        # 20x16 칸 4장
+const TEX_GUNNER := [preload("res://art/gunner_mask.png"), preload("res://art/gunner_beard.png")]  # 31x27 칸: 걷기4 겨눔 쏨
+const TEX_ITEMS: Texture2D = preload("res://art/items.png")      # 16x16 칸: 구급상자 수류탄 접착폭탄
+const TEX_EXIT: Texture2D = preload("res://art/exit.png")
 var run_phase := 0.0
 
 func _mod(m: Mover) -> Color:
@@ -403,9 +400,10 @@ func _mod(m: Mover) -> Color:
 	return Color.WHITE
 
 # 그림 띠(sheet)의 k번째 칸을 발 밑 가운데(foot)에 맞춰 그린다
-func _draw_sheet(cv: Node2D, tex: Texture2D, cw: int, ch: int, k: int, foot: Vector2, flip: bool, mod: Color) -> void:
+func _draw_sheet(cv: Node2D, tex: Texture2D, cw: int, ch: int, k: int, foot: Vector2, flip: bool, mod: Color, ax := -1.0) -> void:
 	cv.draw_set_transform(foot, 0.0, Vector2(-DOT if flip else DOT, DOT))
-	cv.draw_texture_rect_region(tex, Rect2(-cw * 0.5, -ch, cw, ch), Rect2(k * cw, 0, cw, ch), mod)
+	var ox := -cw * 0.5 if ax < 0 else -ax
+	cv.draw_texture_rect_region(tex, Rect2(ox, -ch, cw, ch), Rect2(k * cw, 0, cw, ch), mod)
 	cv.draw_set_transform(Vector2.ZERO)
 
 func _player_frame(p: Player) -> int:
@@ -436,26 +434,13 @@ func _draw_enemy(cv: Node2D, e: Enemy) -> void:
 			var k := (e.t / 7) % 4 if absf(e.vx) > 0.1 or not e.on_ground else 0
 			_draw_sheet(cv, TEX_CRAWLER, 29, 16, k, Vector2(e.x + e.w * 0.5 + e.facing * 1.0, e.y + e.h + 0.5), e.facing < 0, _mod(e))
 		"flyer":
-			var flap := sin(e.t * 0.7) * 2.5
-			var c := Vector2(x + 3, y + 2.5)
-			var wc := _tint(Color(0.75, 0.7, 0.55, 0.85), e)
-			cv.draw_colored_polygon(PackedVector2Array([c, c + Vector2(-5, -2 - flap), c + Vector2(-2, 2)]), wc)
-			cv.draw_colored_polygon(PackedVector2Array([c, c + Vector2(5, -2 - flap), c + Vector2(2, 2)]), wc)
-			cv.draw_circle(c, 1.7, _tint(Color(0.45, 0.38, 0.3), e))
-			cv.draw_circle(c + Vector2(e.facing * 1.0, -0.4), 0.5, Color(1, 0.3, 0.2))
+			_draw_sheet(cv, TEX_MOTH, 20, 16, (e.t / 4) % 4, Vector2(e.x + e.w * 0.5, e.y + e.h + 2.5), e.facing < 0, _mod(e))
 		"gunner":
-			cv.draw_rect(Rect2(x + 1, y + 9, 2, 4), _tint(Color(0.25, 0.2, 0.15), e))
-			cv.draw_rect(Rect2(x + 4, y + 9, 2, 4), _tint(Color(0.25, 0.2, 0.15), e))
-			cv.draw_rect(Rect2(x, y + 3.5, 7, 6.5), _tint(Color(0.6, 0.25, 0.18), e))
-			# 등에 멘 가스통
-			var bx := x - 1.5 if e.facing > 0 else x + 6.5
-			cv.draw_rect(Rect2(bx, y + 3, 2.2, 5.5), _tint(Color(0.85, 0.65, 0.1), e))
-			cv.draw_rect(Rect2(x + 1.5, y, 4, 3.5), _tint(Color(0.55, 0.6, 0.5), e))
-			cv.draw_rect(Rect2(x + (4 if e.facing > 0 else 1.5), y + 1, 1.5, 1), Color(1, 0.2, 0.15))
-			var gun := Vector2(x + 3.5, y + 5.5)
-			var aim := (player.center() - gun).normalized()
-			cv.draw_line(gun, gun + aim * 6.0, Color(0.15, 0.15, 0.18), 1.4)
-			if e.burst > 0: cv.draw_circle(gun + aim * 6.5, 1.2, Color(1, 0.6, 0.3, 0.8))
+			var k := 0
+			if e.burst > 0: k = 5 if e.t % 7 < 3 else 4
+			elif absf(e.vx) > 0.05: k = (e.t / 8) % 4
+			elif e.awake: k = 4
+			_draw_sheet(cv, TEX_GUNNER[e.look], 31, 27, k, Vector2(e.x + e.w * 0.5, e.y + e.h + 0.5), e.facing < 0, _mod(e), 10.0)
 	if e.hp < e.max_hp:
 		var w := float(e.w)
 		cv.draw_rect(Rect2(x, y - 2.5, w, 0.8), Color(0, 0, 0, 0.6))

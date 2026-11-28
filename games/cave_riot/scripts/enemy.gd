@@ -13,6 +13,7 @@ var burst := 0
 var awake := false
 var wobble := 0.0
 var home := Vector2.ZERO
+var look := 0            # 그림 종류 (포수: 0 방독면, 1 수염 광부)
 
 static func make(t_: Terrain, typ: String, px: float, py: float) -> Enemy:
 	var e: Enemy
@@ -23,6 +24,7 @@ static func make(t_: Terrain, typ: String, px: float, py: float) -> Enemy:
 		"gunner":
 			e = Enemy.new(t_, px, py, 7, 13)
 			e.hp = 55
+			e.look = randi() % 2
 		_:
 			e = Enemy.new(t_, px, py, 10, 7)
 			e.hp = 35

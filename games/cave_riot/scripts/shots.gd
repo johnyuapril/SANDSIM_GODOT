@@ -262,6 +262,14 @@ func _grenade_boom(s: Shot) -> void:
 	T.sim.explode(floori(s.pos.x), floori(s.pos.y), 12, 5.0)
 	T.sim.ignite(floori(s.pos.x), floori(s.pos.y), 5)
 
+const TEX_ITEMS: Texture2D = preload("res://art/items.png")
+
+# 수류탄·접착폭탄 그림 (16x16 칸 그림을 약 3.5칸 크기로)
+func _item(k: int, pos: Vector2, rot: float) -> void:
+	draw_set_transform(pos, rot, Vector2(0.22, 0.22))
+	draw_texture_rect_region(TEX_ITEMS, Rect2(-8, -8, 16, 16), Rect2(k * 16, 0, 16, 16))
+	draw_set_transform(Vector2.ZERO)
+
 func _draw() -> void:
 	for s in list:
 		match s.kind:
@@ -273,12 +281,11 @@ func _draw() -> void:
 				draw_circle(s.pos, 1.6, Color(1, 0.2, 0.15, 0.35))
 				draw_circle(s.pos, 0.9, Color(1, 0.55, 0.4))
 			GRENADE:
-				draw_circle(s.pos, 1.5, Color(0.25, 0.32, 0.2))
+				_item(1, s.pos, s.age * 0.3)
 				if (s.life / 6) % 2 == 0:
 					draw_circle(s.pos, 0.6, Color(1, 0.2, 0.1))
 			STICKY:
-				draw_circle(s.pos, 1.7, Color(0.55, 0.12, 0.1))
-				draw_circle(s.pos, 1.1, Color(0.85, 0.3, 0.15))
+				_item(2, s.pos, 0.0 if s.stuck else s.age * 0.25)
 				var per := 6 if s.life < 25 else (12 if s.life < 50 else 20)
 				if not s.stuck or (s.life % per) < per / 2:
 					draw_circle(s.pos + Vector2(0, -0.6), 0.55, Color(1, 0.9, 0.3) if s.stuck else Color(1, 0.4, 0.3))
