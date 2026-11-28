@@ -1,0 +1,75 @@
+// 도트 액체 (공용): 물질 그림(pf_mat)에서 액체 칸을 읽어 그 순간의 모양대로 그린다.
+//  - 수면: 맨 위 액체 칸을 찾아 밝은 테두리 한 줄, 시간에 따라 1점 높이로 출렁이는 물결
+//  - 깊이: 수면에서 멀수록 어두운 색 3단계(제한 팔레트)
+//  - 비침: 물·산 같은 맑은 액체는 뒤 배경이 조금 비친다. 속에 천천히 흐르는 빛줄기
+//  - 용암: 굳은 껍질과 빛나는 틈이 천천히 흐른다
+// 쓰는 셰이더에서: pixel_fire.gdshaderinc 다음에 #include (pf_mat, pf_noise를 같이 씀).
+// pl_ids/pl_cols/pl_clear/pl_n을 넘기고 fragment()에서 pl_liquid(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, 배경색)
+// → vec4 (a = 1이면 액체가 그린 점)
+
+uniform int pl_n = 0;                 // 액체 종류 수 (최대 8)
+uniform int pl_ids[8];                // 물질 번호
+uniform vec3 pl_cols[8];              // 기본 색
+uniform float pl_clear[8];            // 비침 정도 0~1 (물 0.35, 기름 0.1, 용암 0)
+uniform int pl_lava_id = -1;          // 용암 물질 번호 (빛나는 껍질 무늬)
+uniform float pl_wave : hint_range(0.0, 2.0) = 1.0;      // 물결 세기
+uniform float pl_shine : hint_range(0.0, 1.0) = 0.3;     // 속 빛줄기
+
+int pl_index(vec2 uv) {
+	int id = int(texture(pf_mat, uv).r * 255.0 + 0.5);
+	for (int i = 0; i < 8; i++) { if (i < pl_n && pl_ids[i] == id) return i; }
+	return -1;
+}
+
+vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3 bg) {
+	vec2 cell = view_pos + uv * view_size;
+	float dots = 2.0;
+	vec2 q = (floor(cell * dots) + 0.5) / dots;
+	float t = floor(time * 10.0) / 10.0;
+	bool upper = fract(cell.y) < 0.5;     // 칸의 윗점 줄
+	int li = pl_index(uv);
+	// 출렁임: 가로 위치와 시간에 따라 -1, 0, +1점
+	float w = (sin(q.x * 0.55 + t * 2.6) * 0.6 + sin(q.x * 1.37 - t * 1.9) * 0.4) * pl_wave;
+	if (li < 0) {
+		// 바로 아래가 액체 수면이면, 물결이 솟을 때 아랫점 줄을 액체로 채운다
+		int below = pl_index(uv + vec2(0.0, px.y));
+		if (below >= 0 && !upper && w > 0.55) {
+			return vec4(mix(pl_cols[below] * 1.45, vec3(1.0), 0.25), 1.0);
+		}
+		return vec4(0.0);
+	}
+	// 수면에서 몇 칸 아래인가
+	float depth = 0.0;
+	for (int k = 1; k <= 8; k++) {
+		if (pl_index(uv - vec2(0.0, px.y * float(k))) == li) depth += 1.0; else break;
+	}
+	bool top = depth < 0.5;
+	if (top && upper && w < -0.55) return vec4(bg, 1.0);   // 물결이 꺼질 때 윗점 줄은 빈 곳
+	vec3 base = pl_cols[li];
+	vec3 col;
+	if (li >= 0 && pl_ids[li] == pl_lava_id) {
+		// 용암: 굳은 껍질(어두움) / 붉은 몸 / 빛나는 틈
+		float n = pf_noise(vec2(q.x * 0.16 + t * 0.25, q.y * 0.2 - t * 0.08));
+		float n2 = pf_noise(vec2(q.x * 0.45 - t * 0.2, q.y * 0.45));
+		col = vec3(0.85, 0.22, 0.06);
+		if (n < 0.38) col = vec3(0.32, 0.09, 0.06);
+		if (abs(n - 0.45) < 0.03 || n2 > 0.9) col = vec3(1.0, 0.78, 0.25);
+		if (top && (upper || depth < 0.5)) col = mix(col, vec3(1.0, 0.6, 0.15), 0.35);
+		return vec4(col, 1.0);
+	}
+	// 깊이 3단계
+	if (depth < 1.5) col = base * 1.12;
+	else if (depth < 6.0) col = base * 0.92;
+	else col = base * 0.68;
+	// 속 빛줄기: 비스듬히 천천히 흐르는 밝은 띠
+	float band = pf_noise(vec2(q.x * 0.3 + q.y * 0.2 + t * 0.35, q.y * 0.08));
+	if (abs(band - 0.5) < 0.025 && depth > 1.5) col = mix(col, base * 1.5, pl_shine);
+	// 비침
+	col = mix(col, bg, pl_clear[li] * clamp(1.0 - depth * 0.08, 0.3, 1.0));
+	// 수면 테두리: 맨 위 칸의 윗점 줄은 밝게, 가끔 반짝
+	if (top && upper) {
+		col = mix(base * 1.6, vec3(1.0), 0.3);
+		if (pf_hash(vec2(floor(q.x * 2.0), floor(t * 3.0))) > 0.93) col = vec3(1.0);
+	}
+	return vec4(col, 1.0);
+}

@@ -1,13 +1,15 @@
 extends Node2D
-# 불꽃 실험장: 도트 불꽃 셰이더(shaders/pixel_fire.gdshaderinc)를 여러 불 상황에서 맞춰 보는 곳
-# 열기: Godot에서 fire_lab.tscn을 열고 F6(현재 장면 실행)
-# 조작: 1~5 상황 바꾸기 · R 다시 · 마우스 왼쪽 = 불 붙이기 · 오른쪽 = 물 붓기 · E = 마우스 자리 폭발
+# 렌더 실험장: 시뮬레이션을 매 프레임 읽어 도트로 그리는 셰이더(shaders/pixel_*.gdshaderinc)를 여러 상황에서 맞춰 보는 곳
+# 열기: Godot에서 render_lab.tscn을 열고 F6(현재 장면 실행)
+# 조작: 1~9 상황 바꾸기 · R 다시 · 마우스 왼쪽 = 불 붙이기 · 오른쪽 = 물 붓기 · E = 마우스 자리 폭발
 #       G = 셰이더 끄고 켜기(엔진 원래 그림과 비교) · 스페이스 = 멈춤 · 오른쪽 슬라이더로 불꽃 모양 조절
 
 const GW := 320
 const GH := 180
 const SC := 4.0
-const SCENES := ["1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발로 흩어짐", "4 물로 일부 끄기", "5 기름 웅덩이"]
+const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발로 흩어짐", "4 물로 일부 끄기", "5 기름 웅덩이",
+	"액체", "6 물 붓기", "7 여러 액체", "8 용암과 물"]
+const LIQUIDS := [["water", 0.35], ["oil", 0.1], ["acid", 0.3], ["slime", 0.15], ["blood", 0.1], ["poison", 0.25], ["lava", 0.0]]
 const SLIDERS := [
 	["pf_len", "불길 높이", 2.0, 24.0, 12.0],
 	["pf_sway", "흔들림", 0.0, 1.5, 0.35],
@@ -19,11 +21,14 @@ const SLIDERS := [
 	["pf_speed", "일렁이는 빠르기", 0.0, 3.0, 1.0],
 	["pf_fps", "초당 바뀜(도트 느낌)", 4.0, 60.0, 12.0],
 	["pf_dots", "한 칸에 점 수", 1.0, 4.0, 2.0],
+	["pl_wave", "물결 세기", 0.0, 2.0, 1.0],
+	["pl_shine", "물속 빛줄기", 0.0, 1.0, 0.3],
 ]
 
 const SHADER := """
 shader_type canvas_item;
 #include "res://shaders/pixel_fire.gdshaderinc"
+#include "res://shaders/pixel_liquid.gdshaderinc"
 uniform vec2 view_pos;
 uniform vec2 view_size;
 uniform float on = 1.0;
@@ -35,7 +40,10 @@ void fragment() {
 		vec4 f = pf_flame(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
 		float fire = pf_fire_at(UV);
 		float air = 1.0 - step(0.03, distance(c, air_col));
-		vec3 base = (air > 0.5 || fire > 0.5) ? vec3(0.045, 0.045, 0.07) : c * 0.85;
+		vec3 bg = vec3(0.045, 0.045, 0.07);
+		vec4 liq = pl_liquid(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg);
+		vec3 base = (air > 0.5 || fire > 0.5) ? bg : c * 0.85;
+		if (liq.a > 0.5) base = liq.rgb;
 		if (fire > 0.5 && f.a < 0.5) base = pf_c1;   // 혼자 날리는 불 알갱이는 작은 불씨 점
 		COLOR = vec4(mix(base, f.rgb, f.a), 1.0);
 	}
@@ -68,6 +76,17 @@ func _ready() -> void:
 	sim.material = mat
 	sim.material_texture_on = true
 	mat.set_shader_parameter("pf_fire_id", sim.material_id("fire"))
+	var ids := PackedInt32Array(); var cols := PackedVector3Array(); var clr := PackedFloat32Array()
+	for l in LIQUIDS:
+		var id: int = sim.material_id(l[0])
+		var col: Color = sim.material_info(id).get("color", Color.WHITE)
+		ids.append(id); cols.append(Vector3(col.r, col.g, col.b)); clr.append(l[1])
+	while ids.size() < 8: ids.append(-1); cols.append(Vector3.ZERO); clr.append(0.0)
+	mat.set_shader_parameter("pl_n", LIQUIDS.size())
+	mat.set_shader_parameter("pl_ids", ids)
+	mat.set_shader_parameter("pl_cols", cols)
+	mat.set_shader_parameter("pl_clear", clr)
+	mat.set_shader_parameter("pl_lava_id", sim.material_id("lava"))
 	_build_ui()
 	load_scene(1)
 
@@ -78,10 +97,15 @@ func _build_ui() -> void:
 	box.custom_minimum_size = Vector2(310, 0)
 	box.add_theme_constant_override("separation", 4)
 	ui.add_child(box)
-	for i in SCENES.size():
-		var b := Button.new(); b.text = SCENES[i]
-		b.pressed.connect(load_scene.bind(i + 1))
-		box.add_child(b)
+	var row: HBoxContainer
+	for name in SCENES:
+		if not name[0].is_valid_int():
+			var h := Label.new(); h.text = name; box.add_child(h)
+			row = HBoxContainer.new(); box.add_child(row)
+			continue
+		var b := Button.new(); b.text = name
+		b.pressed.connect(load_scene.bind(int(name.split(" ")[0])))
+		row.add_child(b)
 	var tg := CheckButton.new(); tg.text = "도트 불꽃 셰이더 (G)"; tg.button_pressed = true
 	tg.toggled.connect(func(v: bool) -> void: _set_on(v))
 	box.add_child(tg)
@@ -152,6 +176,24 @@ func load_scene(n: int) -> void:
 			box(45, g - 10, 275, g, "oil")
 			sim.ignite(60, g - 10, 3)
 			sim.ignite(200, g - 10, 3)
+		6: # 물 붓기: 계단 그릇에 위에서 물이 쏟아짐
+			box(60, g - 40, 64, g, "rock"); box(260, g - 40, 264, g, "rock")
+			box(64, g - 12, 140, g, "rock")
+			box(180, g - 24, 260, g - 20, "rock")
+			box(90, 10, 150, 40, "water")
+			box(200, 20, 240, 40, "water")
+		7: # 여러 액체: 칸막이 그릇마다 다른 액체
+			var names := ["water", "oil", "acid", "slime", "blood", "poison"]
+			for i in 6:
+				var x0 := 20 + i * 48
+				box(x0, g - 40, x0 + 3, g, "rock")
+				box(x0 + 4, g - 30, x0 + 43, g, names[i])
+			box(308, g - 40, 311, g, "rock")
+		8: # 용암과 물: 비탈을 흐르는 용암, 웅덩이 위로 떨어지는 물
+			for i in 60: box(20 + i * 2, g - 60 + i, 22 + i * 2, g, "rock")
+			box(24, g - 80, 60, g - 62, "lava")
+			box(140, g - 20, 300, g, "lava")
+			box(220, 20, 260, 40, "water")
 
 func _cell_at_mouse() -> Vector2i:
 	var p := (get_global_mouse_position() - sim.position) / SC
@@ -167,7 +209,7 @@ func _physics_process(_dt: float) -> void:
 func _unhandled_input(ev: InputEvent) -> void:
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		match ev.keycode:
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5: load_scene(ev.keycode - KEY_0)
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9: load_scene(ev.keycode - KEY_0)
 			KEY_R: load_scene(scene_no)
 			KEY_G: _set_on(not on)
 			KEY_SPACE: paused = not paused; sim.running = not paused
