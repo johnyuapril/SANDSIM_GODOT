@@ -39,11 +39,11 @@ struct MatTable {
 	uint16_t baseLifeMin[MAXM], baseLifeMax[MAXM], baseBurnMin[MAXM], baseBurnMax[MAXM]; uint8_t baseExplR[MAXM];
 	float lifeK[MAXM]; uint8_t boomC[MAXM];
 	uint8_t SOLU[MAXM], MIXG[MAXM], SMOKY[MAXM], hasFast[MAXM], ANYA[MAXM];
-	// 기체 표 (원본 GASC/GLIFT/GJIT/GFLW/GSPD/GLAT/GSPL/GNOI). has* = 원본에서 undefined가 아님
+	// 기체 표 (원본 GASC/GLIFT/GJIT/GFLW/GSPD/GLAT/GSPL/GPROB). has* = 원본에서 undefined가 아님
 	double gascD[MAXM], gascF[MAXM]; uint8_t hasGasc[MAXM];
 	double glift[MAXM], gjit[MAXM], gflw[MAXM], gspd[MAXM], glat[MAXM], gspl[MAXM];
 	uint8_t hasGlift[MAXM], hasGjit[MAXM], hasGflw[MAXM], hasGspd[MAXM], hasGlat[MAXM], hasGspl[MAXM];
-	double gnoi[MAXM][4]; uint8_t hasGnoi[MAXM];
+	double gprob[MAXM][4]; uint8_t hasGprob[MAXM];
 	std::vector<std::vector<Reaction>> RX; std::vector<uint8_t> RXA;
 	int id(const std::string &s) const { for (int i = 0; i < N; i++) if (ids[i] == s) return i; return -1; }
 };
@@ -96,7 +96,7 @@ public:
 	std::vector<uint8_t> tileDirty; int TSZ = 64, TW;
 	std::map<std::string, int> events; bool recordEvents = false;
 	std::function<void(int, int, int, double)> hookExplode;
-	bool NOITA_LIQ = false, NOITA_GAS = false, HALF_GAS = true, MERGE_GAS = true;
+	bool ALT_LIQ = false, ALT_GAS = false, HALF_GAS = true, MERGE_GAS = true;
 	SootTune ST; SootTune SMK; FgasTune FGT; ToxTune TXT;
 	int lastActiveCells = 0, lastActiveChunks = 0;
 	// 청크 영역
@@ -158,9 +158,9 @@ private:
 	void slimeStep(int i, int x, int y, int m);
 	bool gFree(int xx, int yy);
 	bool gasCan(int m, int j);
-	void noitaGas(int i, int x, int y, int m);
-	void noitaFire(int i, int x, int y, int m);
-	void noitaLiquid(int i, int x, int y, int m);
+	void altGas(int i, int x, int y, int m);
+	void altFire(int i, int x, int y, int m);
+	void altLiquid(int i, int x, int y, int m);
 	void liquidStep(int i, int x, int y, int m);
 	void levelScan(int &ci, int &cx, int cy, double &h, bool &moved, int m, double fl, bool &died);
 	void updateParticles();

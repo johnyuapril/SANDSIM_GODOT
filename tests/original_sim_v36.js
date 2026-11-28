@@ -43,7 +43,7 @@ const MATDEF = [
   { id:'lavarock',  name:'용암석',   kind:'static', dens:10,  color:[58,50,52],   dur:6, loose:'gravel', tags:['corrode_slow'] },   // 용암이 식어 굳은 검은 돌(현무암)
   { id:'fgas2',     name:'가연성 가스 B', kind:'gas', dens:0.5, color:[176,170,84], life:[500,800], burn:{ ignite:0.9, hp:[1,2], to:'air', explode:{ r:2, p:1 } } },   // 흐름장 없이 확률로 한 칸씩 움직이는 비교용 가스
   { id:'soot',      name:'매연',     kind:'gas',    dens:0.6, color:[124,118,112], life:[620,780] },   // 불에 타면서 나오는 연기(조절 창으로 값 조절)
-  { id:'acidgas',   name:'산 가스',  kind:'gas',    dens:0.8, color:[150,200,90], life:[400,500], burn:{ ignite:0.9, hp:[1,2], to:'air' } },   // 노이타: 공기에 닿은 산이 증발해 생김. 잘 타는 가스
+  { id:'acidgas',   name:'산 가스',  kind:'gas',    dens:0.8, color:[150,200,90], life:[400,500], burn:{ ignite:0.9, hp:[1,2], to:'air' } },   // 참고: 공기에 닿은 산이 증발해 생김. 잘 타는 가스
 ];
 
 // 반응 표: "두 칸이 닿으면 확률 p로 a→oa, b→ob". [태그]는 그 태그를 가진 모든 물질.
@@ -58,7 +58,7 @@ const REACTIONS = [
   { a:'water', b:'ice',            oa:'ice',   ob:'ice',   p:0.0015, name:'얼음이 물을 얼림' },
   { a:'steam', b:'ice',            oa:'water', ob:'ice',   p:0.08,   name:'증기가 얼음에 맺힘' },
   { a:'steam', b:'rock',           oa:'water', ob:'rock',  p:0.002,  name:'증기가 바위에 맺힘' },
-  { a:'acid',  b:'air',            oa:'acidgas', ob:'air', p:0.005,  name:'산이 공기 중으로 증발' },   // 노이타 반응(빠르기는 우리 산 반응과 같은 비율로 낮춤)
+  { a:'acid',  b:'air',            oa:'acidgas', ob:'air', p:0.005,  name:'산이 공기 중으로 증발' },   // 참고 반응(빠르기는 우리 산 반응과 같은 비율로 낮춤)
   { a:'acid',  b:'acidgas',        oa:'acidgas', ob:'air', p:0.006,  name:'산이 산 가스 쪽으로 증발' },
   { a:'acid',  b:'metal',          oa:'acid',  ob:'fgas',  p:0.03,   name:'산이 쇳가루를 녹여 가스' },
   // 물에 녹는 액체(산·피·독)는 칸마다 진하기(conc)를 가진다: 물과 닿으면 진하기를 나눠 갖고(dilute), 서로 자리를 바꾸며 퍼진다
@@ -69,7 +69,7 @@ const REACTIONS = [
   { a:'frost', b:'lava',           oa:'air',   ob:'lavarock',  p:0.3,    name:'냉기가 용암을 굳힘' },
   { a:'frost', b:'steam',          oa:'air',   ob:'water', p:0.2,    name:'냉기가 증기를 물로' },
   { a:'frost', b:'poison',         oa:'frost', ob:'ice',   p:0.05,   name:'냉기가 독을 얼림' },
-  // 확장 반응(노이타 반응 표의 기능을 우리 물질로): fast = 이웃 8칸을 다 봄, blob = [a쪽 반경, b쪽 반경] 덩어리째 바뀜,
+  // 확장 반응(참고한 반응 표의 기능을 우리 물질로): fast = 이웃 8칸을 다 봄, blob = [a쪽 반경, b쪽 반경] 덩어리째 바뀜,
   //  dir = 'up'이면 b가 a 위에 있을 때만, cat = 이 물질이 근처에 있어야(촉매), minAge = a가 이만큼 산 뒤에만, lonely = 바뀐 b가 옆으로 외톨이면 지움
   { a:'lava',  b:'water',          oa:'lavarock',  ob:'steam', p:0.5,    name:'용암이 물에 닿아 덩어리째 굳음', fast:true, blob:[1, 1] },
   { a:'acid',  b:'gunpowder',      oa:'smoke', ob:'fgas',  p:0.05,   name:'산이 화약을 녹여 가스' },
@@ -154,7 +154,7 @@ REACTIONS.forEach((r, ri) => {
 const RXA = new Uint8Array(N * N); for (let q = 0; q < N * N; q++) RXA[q] = RX[q] ? 1 : 0;
 const ANYA = new Uint8Array(N); for (let q = 0; q < N * N; q++) if (RX[q]) ANYA[(q / N) | 0] = 1;   // 이 물질이 a인 반응이 하나라도 있는지   // 반응 쌍이 있는지(빠른 조회용)
 // 기체 농도 성질: [옆 빈칸으로 나눠 퍼지는 확률, 매 단계 농도가 1 줄어드는 확률]. 연기는 빨리 퍼지고 빨리 옅어지며, 독 연기는 천천히 퍼지고 오래 남는다
-const GNOI = []; GNOI[MID.fgas2] = [50, 100, 100, 90];   // 확률식 기체 이동 값 [전체, 위, 옆, 아래](%)
+const GPROB = []; GPROB[MID.fgas2] = [50, 100, 100, 90];   // 확률식 기체 이동 값 [전체, 위, 옆, 아래](%)
 // 연기 조절값(실험장 조절 창에서 바로 바꿀 수 있음)
 const SOOT_DEF = { gs: 50, gu: 100, gh: 100, gd: 90, rate: 0.045, endRate: 0.01, life: 0.25, fade: 0, lift: 0.35, lat: 0.25, jit: 0.7, heat: 0.05, burnHeat: 0.02, upMax: 1.3, swirl: 2.2, press: 5, scatter: 0.15, cap: 4000 };
 const ST = Object.assign({}, SOOT_DEF);                 // 매연(불 연기) + 공기 흐름
@@ -171,7 +171,7 @@ for (const [id, d, f] of [["smoke", 0, 0.15], ["soot", 0, 0.15], ["steam", 0.08,
 function applyTunes() {
   const FG = MID.fgas, TX = MID.toxgas;
   GASC[SOOT][1] = ST.fade; lifeK[SOOT] = ST.life; GASC[SMOKE][1] = SMK.fade; lifeK[SMOKE] = SMK.life;
-  GNOI[SOOT] = GNOI[SMOKE] = [ST.gs, ST.gu, ST.gh, ST.gd];   // 매연·연기: 확률식 이동(노이타 방식)
+  GPROB[SOOT] = GPROB[SMOKE] = [ST.gs, ST.gu, ST.gh, ST.gd];   // 매연·연기: 확률식 이동(확률식)
   GLIFT[FG] = FGT.lift; GFLW[FG] = FGT.flow; GJIT[FG] = FGT.jit || 1e-4; GSPD[FG] = FGT.speed; GSPL[FG] = FGT.split; GASC[FG] = [FGT.split, FGT.fade]; lifeK[FG] = FGT.life;
   igniteOf[FG] = FGT.ignite; sweepOf[FG] = FGT.sweep; boomC[FG] = FGT.boomConc;
   GASC[TX] = [TXT.split, TXT.fade]; lifeK[TX] = TXT.life; igniteOf[TX] = TXT.ignite; ignCOf[TX] = TXT.minConc; sweepOf[TX] = TXT.sweep;
@@ -347,7 +347,7 @@ function createSim() {
     const k = kindOf[m];
     if (k === 3 && !ANYA[m] && !burn[i] && !elec[i] && !hotOf[m]) return;   // 할 일이 없는 단단한 칸(반응·불·전기 없음)은 건너뜀
     let K = 1;   // 흐름 기체 최적화: 두 단계에 한 번만 계산(반응·불·움직임 모두), 그때 두 단계 몫을 적용
-    if (k === 0 && HALF_GAS && GLIFT[m] !== undefined && burn[i] === 0 && !elec[i] && !NOITA_GAS) { fallN[i] ^= 1; if (fallN[i]) { wake(x, y); if (m === SOOT) smokeCnt++; return; } K = 2; }
+    if (k === 0 && HALF_GAS && GLIFT[m] !== undefined && burn[i] === 0 && !elec[i] && !ALT_GAS) { fallN[i] ^= 1; if (fallN[i]) { wake(x, y); if (m === SOOT) smokeCnt++; return; } K = 2; }
 
     if (SOLU[m]) { dilute(i, x, y, m); if (mat[i] !== m) return; }
     // 1) 반응 표: 이웃 하나를 골라 본다(빠른 반응이 있는 쌍은 이웃 8칸을 다 본다)
@@ -394,7 +394,7 @@ function createSim() {
       if (y > 0 && rnd() < 0.35) { const a = mat[i - W];   // 불꽃: 위가 빈 칸이거나, 타지 않는 기체(연기·독 연기 등)면 그 기체를 위로 밀어내고 피어난다
         if (a === AIR) setCell(x, y - 1, FIRE);
         else if (kindOf[a] === 0 && (igniteOf[a] === 0 || conc[i - W] < ignCOf[a])) { if (y > 1 && mat[i - 2 * W] === AIR) swap(i - W, i - 2 * W, x, y - 1, x, y - 2); else if (rnd() < 0.3) setCell(x, y - 1, AIR); if (mat[i - W] === AIR) setCell(x, y - 1, FIRE); } }
-      if (smokeOf[m] > 0 && y > 1 && rnd() < smokeOf[m] * smokeK * ST.rate) { const sx = x + ((rnd() * 3) | 0) - 1; if (sx >= 0 && sx < W) { const j = i - W + sx - x; if (mat[j] === AIR) setCell(sx, y - 1, SOOT); else if (kindOf[mat[j]] === 4 && y > 2 && mat[j - W] === AIR) setCell(sx, y - 2, SOOT); } }   // 매연: 바로 위 세 칸 중 하나가 비었을 때만 생김(노이타 방식)
+      if (smokeOf[m] > 0 && y > 1 && rnd() < smokeOf[m] * smokeK * ST.rate) { const sx = x + ((rnd() * 3) | 0) - 1; if (sx >= 0 && sx < W) { const j = i - W + sx - x; if (mat[j] === AIR) setCell(sx, y - 1, SOOT); else if (kindOf[mat[j]] === 4 && y > 2 && mat[j - W] === AIR) setCell(sx, y - 2, SOOT); } }   // 매연: 바로 위 세 칸 중 하나가 비었을 때만 생김(확률식)
       if (--burn[i] === 0) {
         if (explR[m] && (k !== 0 || conc[i] >= boomC[m])) explQueue.push({ x, y, r: explR[m], p: explP[m], by: MATDEF[m].name });   // 옅은 기체는 터지지 않고 확 타기만 함
         else if (k === 0) { setCell(x, y, FIRE); return; }
@@ -416,7 +416,7 @@ function createSim() {
     if (k === 4) { // 불꽃
       wake(x, y);
       if (heatNeighbor(x, y, true)) { setCell(x, y, rnd() < 0.5 ? MID.steam : AIR); return; }
-      if (NOITA_GAS) { noitaFire(i, x, y, m); return; }
+      if (ALT_GAS) { altFire(i, x, y, m); return; }
       if (--life[i] === 0) { setCell(x, y, rnd() < ST.endRate * smokeK ? SOOT : AIR); return; }
       { const gk = ((y / VS) | 0) * VGW + ((x / VS) | 0); DV[gk] -= ST.heat; velUsed = frame; }   // 불꽃의 열: 그 자리 흐름에 상승 기류
       const fgk = ((y / VS) | 0) * VGW + ((x / VS) | 0), fu = VU[fgk];
@@ -429,7 +429,7 @@ function createSim() {
       // 최적화: 흐름을 타는 기체(연기·가연성 가스·증기)는 두 단계에 한 번만 계산하고, 그때 두 단계 몫을 한꺼번에 적용한다(모양·빠르기는 같게)
       if (lifeMax[m] && (K === 1 ? --life[i] === 0 : (life[i] <= 2 ? (life[i] = 0, true) : (life[i] -= 2, false)))) { setCell(x, y, rnd() < expirePOf[m] * conc[i] / 255 ? expireToOf[m] : AIR);   // 옅게 퍼진 증기는 그만큼 적게 물이 됨(양 보존)
         if (mat[i] !== AIR) ev(MATDEF[m].name + '이(가) 식어 ' + MATDEF[mat[i]].name); return; }
-      if (NOITA_GAS) { noitaGas(i, x, y, m); return; }
+      if (ALT_GAS) { altGas(i, x, y, m); return; }
       // 농도: ① 옆 빈칸으로 절반을 나눠 퍼진다(짙은 칸만) ② 같은 기체끼리는 농도가 고르게 섞인다 ③ 천천히 옅어지고,
       //  너무 옅어진 칸은 옆의 같은 기체에 합쳐지거나 사라진다. 전체 양은 나눔·합침에서 보존된다
       if (burn[i] === 0) { const g = GASC[m] || GASC[0], r = rnd() * 4 | 0, nx = x + (r === 0 ? -1 : r === 1 ? 1 : 0), ny = y + (r === 2 ? -1 : r === 3 ? 1 : 0);
@@ -438,7 +438,7 @@ function createSim() {
           if (d === AIR && conc[i] >= 2 * CMIN && rnd() < g[0] * K * (m === SOOT ? smokeK * smokeK : 1)) { const c = conc[i], lf = life[i]; setCell(nx, ny, m); conc[j] = c >> 1; conc[i] = c - (c >> 1); life[j] = lf; return; }
           if (d === m) { if (conc[i] < CMIN && conc[i] + conc[j] <= 255) { conc[j] += conc[i]; setCell(x, y, AIR); return; }
             const t = conc[i] + conc[j]; conc[i] = t >> 1; conc[j] = t - (t >> 1); } } }
-      // 기체(노이타 방식의 원리): 단계의 절반만 움직인다. 움직일 때는 ① 위가 비었으면 위로 ② 아니면 가던 옆 방향으로,
+      // 기체(확률식 원리): 단계의 절반만 움직인다. 움직일 때는 ① 위가 비었으면 위로 ② 아니면 가던 옆 방향으로,
       //  막히면 반대쪽으로 가며 방향을 뒤집음 ③ 그것도 막히면 아래가 빈 공기일 때만 아래로.
       //  더 무거운 기체 칸과는 가끔(1/4) 자리를 바꿔 가벼운 기체가 위로 빠져나간다. 공기보다 무거운 기체(냉기)는 위아래를 뒤집어 적용
       if (GLIFT[m] !== undefined) {   // 연기·가연성 가스·증기: 저해상도 속도장(소용돌이치는 흐름)을 따라 흘러간다. 자리마다 흐름이 달라 늘어나고 갈라지고 말린다
@@ -476,9 +476,9 @@ function createSim() {
         hv[ci] = ax; vel[ci] = ay;
         return;
       }
-      if (GNOI[m]) {   // 확률식 기체 이동(가연성 가스 B): 물질별 확률 [전체, 위, 옆, 아래](%). 한 번에 한 칸, 속도·흐름 없음
+      if (GPROB[m]) {   // 확률식 기체 이동(가연성 가스 B): 물질별 확률 [전체, 위, 옆, 아래](%). 한 번에 한 칸, 속도·흐름 없음
         if (m === SOOT) { smokeCnt++; if (smokeK < 1 && rnd() < (1 - smokeK) * 0.012) { setCell(x, y, AIR); return; } }
-        const q = GNOI[m]; if (rnd() * 101 >= q[0]) return;   // 이번 단계에 움직일지
+        const q = GPROB[m]; if (rnd() * 101 >= q[0]) return;   // 이번 단계에 움직일지
         const can = (xx, yy) => { if (xx < 0 || yy < 0 || xx >= W || yy >= H) return false; const t = mat[yy * W + xx]; if (t === AIR) return true;
           if (kindOf[t] !== 0 || t === m) return false; return rnd() * 101 > 74 && densOf[t] > densOf[m]; };   // 다른 기체: 가끔, 상대가 더 무거우면 자리 바꿈
         if (rnd() * 101 < q[1] && can(x, y - 1)) { swap(i, i - W, x, y, x, y - 1); return; }
@@ -509,7 +509,7 @@ function createSim() {
       const dn = y - up; if (dn >= 0 && dn < H && mat[dn * W + x] === AIR && rnd() < (up < 0 ? 0.9 : 0.12)) swap(i, i - up * W, x, y, x, dn);   // 무거운 기체는 위로 잘 떠오르지 않고 바닥을 따라 넓게 깔림
       return;
     }
-    // 가루·액체 (노이타 방식의 원리를 직접 구현)
+    // 가루·액체 (확률식 원리를 직접 구현)
     //  떨어질 때: 낙하 속도가 매 단계 쌓이고, 1을 넘는 만큼 2마다 한 칸씩 더 내려간다.
     //    더 내려갈 때 옆 속도가 1 이상이면 그쪽으로, 아니면 가끔 좌우로 살짝 흩어진다(1/8씩).
     //    가루는 막 떨어지기 시작할 때 아주 가끔 머뭇거린다.
@@ -577,7 +577,7 @@ function createSim() {
     if (k === 2 && dir[i] < 4) { dir[i]++; wake(x, y); }   // 못 움직여도 몇 프레임은 더 깨어 있어 옆 속도가 쌓일 기회를 준다
   }
 
-  // 액체 한 칸의 움직임 (기드라로 확인한 노이타 액체 동작을 우리 코드로 다시 짬)
+  // 액체 한 칸의 움직임 (참고한 액체 동작을 우리 코드로 다시 짬)
   //  1) 아래로 들어갈 수 있으면 한 칸 내려가고 낙하 속도 += 중력×0.25. (속도-1)이 0보다 큰 동안 2씩 빼며 한 칸씩 더 내려간다.
   //     더 내려갈 때마다 50% 확률로 옆 방향을 다시 정한다(옆 속도가 1 미만이면 1/8 왼쪽, 1/8 오른쪽, 나머지 곧장. 1 이상이면 그 방향).
   //     더 내려가다 무언가에 막히면 낙하 속도는 0이 된다.
@@ -885,7 +885,7 @@ function createSim() {
     else if (dir[i] < 4) { dir[i]++; wake(x, y); }
   }
   const LIQ_VMAX = 3;
-  // ── 노이타 액체 규칙(기드라로 읽은 노이타 액체 갱신 함수를 그대로 따름). NOITA_LIQ가 켜져 있으면 끈적하지 않은 액체는 이것만 쓴다 ──
+  // ── 다른 액체 규칙(참고한 액체 갱신 함수를 그대로 따름). ALT_LIQ가 켜져 있으면 끈적하지 않은 액체는 이것만 쓴다 ──
   //  1) 아래가 들어갈 수 있으면 한 칸 내려가고 낙하 속도 += 중력×0.25. (속도-1)이 0보다 큰 동안 2씩 빼며 한 칸씩 더 내려감.
   //     더 내려갈 때마다 50%로 옆 방향을 다시 정함: 옆 속도 |h|<1이면 1/8 왼쪽·1/8 오른쪽·나머지 곧장, 아니면 h 쪽. 막히면 속도 0.
   //  2) 떨어지던 칸(낙하 속도 ≥ 중력×0.25)이 아직 갱신 안 된, 떨어지는 액체에 막히면 튀는 입자가 됨.
@@ -893,18 +893,18 @@ function createSim() {
   //     1을 넘으면 한 칸 가고 ×감쇠(0.8).
   //  4) |옆 속도| ≥ 1이면 막힐 때까지 그쪽으로 한 칸씩 가며 매번 ×감쇠.
   //  5) 안 떨어졌고 옆으로도 안 갔으면 대각선 아래(무작위 쪽 먼저)로, 옆 속도 = ±1.
-  //  6) 못 움직이면 몇 단계 더 깨어 있다가 잠듦. 수압(연통관) 계산은 노이타에 없다.
-  let NOITA_LIQ = false;   // 기본은 우리 방식(사용자: 우리 방식이 더 자연스러움). 실험장에서 비교용으로 켤 수 있음
-  // ── 노이타 기체·불꽃 규칙(노이타 기체·불꽃 갱신 함수를 읽고 그대로 따름). NOITA_GAS가 켜져 있으면 이것만 쓴다 ──
+  //  6) 못 움직이면 몇 단계 더 깨어 있다가 잠듦. 수압(연통관) 계산은 이 규칙에 없다.
+  let ALT_LIQ = false;   // 기본은 우리 방식(사용자: 우리 방식이 더 자연스러움). 실험장에서 비교용으로 켤 수 있음
+  // ── 다른 기체·불꽃 규칙(다른 기체·불꽃 갱신 함수를 읽고 그대로 따름). ALT_GAS가 켜져 있으면 이것만 쓴다 ──
   //  기체: 단계마다 약 절반(51/101)만 움직인다. ① 위로 갈 수 있으면 위로 ② 아니면 가던 옆 방향, 막히면 반대쪽(방향을 뒤집음)
   //   ③ 그것도 막히면 90% 확률로 아래가 빈 칸일 때 아래로. 다른 기체와는 내가 더 가벼울 때 26% 확률로 자리를 바꿈. 같은 기체·액체·가루·벽은 못 지나감.
   //   100번 연속 못 움직이면 잠듦.
   //  불꽃: 35% 확률로 위가 비었으면 위로 올라감. 위가 막혔으면 65% 확률로 옆(무작위 쪽 먼저)의 빈 칸으로. 단계마다 1/16 확률로 꺼짐(평균 16단계).
-  let NOITA_GAS = false;
+  let ALT_GAS = false;
   let HALF_GAS = true, MERGE_GAS = true;   // 흐름 기체를 두 단계에 한 번 계산(최적화)
   function gFree(xx, yy) { return xx >= 0 && yy >= 0 && xx < W && yy < H && mat[yy * W + xx] === AIR; }
   function gasCan(m, j) { const d = mat[j]; if (d === AIR) return true; if (kindOf[d] !== 0 || d === m) return false; return rnd() < 0.26 && densOf[m] < densOf[d]; }
-  function noitaGas(i, x, y, m) {
+  function altGas(i, x, y, m) {
     if (rnd() * 101 >= 51) { wake(x, y); return; }
     if (y > 0 && gasCan(m, i - W)) { swap(i, i - W, x, y, x, y - 1); fallN[i - W] = 0; return; }
     let d = dir[i] === 1 ? 1 : dir[i] === 255 ? -1 : (rnd() < 0.5 ? 1 : -1);
@@ -912,7 +912,7 @@ function createSim() {
     if (y + 1 < H && rnd() < 0.9 && mat[i + W] === AIR) { swap(i, i + W, x, y, x, y + 1); fallN[i + W] = 0; return; }
     if (fallN[i] < 100) { fallN[i]++; wake(x, y); }
   }
-  function noitaFire(i, x, y, m) {
+  function altFire(i, x, y, m) {
     let ci = i, cx = x, cy = y;
     if (rnd() < 0.35) {
       if (cy > 0 && mat[ci - W] === AIR) { swap(ci, ci - W, cx, cy, cx, cy - 1); ci -= W; cy--; }
@@ -921,7 +921,7 @@ function createSim() {
     if (rnd() < 1 / 16) setCell(cx, cy, rnd() < ST.endRate * smokeK ? SOOT : AIR);
   }
 
-  function noitaLiquid(i, x, y, m) {
+  function altLiquid(i, x, y, m) {
     const g = 0.25 * gravOf[m], fl = flowSpdOf[m], dmp = dampOf[m];
     let ci = i, cx = x, cy = y, fell = false, moved = false, v = vel[i], h = hv[i];
     const fast = g <= v;
@@ -931,7 +931,7 @@ function createSim() {
       v += g; let dx = 0;
       const sideL = x > 0 && (kindOf[mat[i - 1]] === 2 || stamp[i - 1] === curStamp), sideR = x + 1 < W && (kindOf[mat[i + 1]] === 2 || stamp[i + 1] === curStamp);
       for (let f = v - 1; f > 0; f -= 2) {
-        // 노이타는 1/8씩 좌우로 흩어지지만, 그러면 물줄기가 알갱이처럼 흩어져 보여서(사용자 의견) 줄기 안쪽은 곧장, 가장자리만 1/64로 흩어지게 한다
+        // 다른 규칙은 1/8씩 좌우로 흩어지지만, 그러면 물줄기가 알갱이처럼 흩어져 보여서(사용자 의견) 줄기 안쪽은 곧장, 가장자리만 1/64로 흩어지게 한다
         if (rnd() < 0.5) { if (h > -1 && h < 1) { const r = (rnd() * 64) | 0; dx = sideL && sideR ? 0 : r === 1 ? -1 : r === 2 ? 1 : 0; } else dx = h >= 0 ? 1 : -1; }
         const nx = cx + dx; if (cy + 1 >= H || nx < 0 || nx >= W) break;
         const j = (cy + 1) * W + nx;
@@ -967,7 +967,7 @@ function createSim() {
         if (canFallInto(m, mat[ci + W + s])) { if (cy > 0) wake(cx - s, cy - 1); swap(ci, ci + W + s, cx, cy, nx, cy + 1); ci += W + s; cx = nx; cy++; h = s; fell = true; break; }
       }
     }
-    // ── 여기부터 우리 규칙(수압): 노이타 규칙으로 못 움직인 칸만 ──
+    // ── 여기부터 우리 규칙(수압): 다른 규칙으로 못 움직인 칸만 ──
     const wasFalling = fast;
     // 수면 고르기(압력 흉내): 못 움직인 칸은 같은 액체로 이어진 같은 줄을 따라 옆으로 훑어 가다 처음 만나는 빈 칸으로 옮겨 간다.
     //  물 더미 안쪽 칸이 옆 가장자리로 빠져나가고 생긴 빈자리를 위 칸이 채우므로, 더미가 모래처럼 남지 않고 바로 퍼져 수평을 찾는다.
@@ -1014,7 +1014,7 @@ function createSim() {
   }
   function liquidStep(i, x, y, m) {
     if (stickOf[m] > 0) { slimeStep(i, x, y, m); return; }
-    if (NOITA_LIQ) { noitaLiquid(i, x, y, m); return; }
+    if (ALT_LIQ) { altLiquid(i, x, y, m); return; }
     // 가루 틈에 갇힌 물(위·아래가 가루이고 옆에 같은 액체가 둘 다 있지는 않음): 가루를 따라 위로 훑어
     //  물(호수)이 먼저 나오면 물에 잠긴 더미 → 위 가루와 자리를 바꿔 떠오른다(모래는 바닥에 차곡차곡 가라앉고 물은 위로)
     //  빈 칸이 먼저 나오면 물 밖 마른 더미 → 아래 가루 틈으로 스며 내려간다(수면보다 높은 더미 속에 물이 남지 않게)
@@ -1338,7 +1338,7 @@ function createSim() {
     for (let cy = CHN - 1; cy >= 0; cy--) {
       const yTop = cy * CS, yBot = Math.min(H - 1, yTop + CS - 1);
       for (let y = yBot; y >= yTop; y--) {
-        const dir = rnd() < 0.5;                   // 행마다 좌우 방향을 무작위로(노이타와 같음)
+        const dir = rnd() < 0.5;                   // 행마다 좌우 방향을 무작위로
         for (let q = 0; q < CW; q++) {
           const cx = dir ? q : CW - 1 - q, c = cy * CW + cx;
           if (cur.x1[c] < 0 || y < cur.y0[c] || y > cur.y1[c]) continue;
@@ -1479,7 +1479,7 @@ function createSim() {
     return true;
   }
   return {
-    get noitaLiq() { return NOITA_LIQ; }, set noitaLiq(v) { NOITA_LIQ = !!v; }, get noitaGas() { return NOITA_GAS; }, get halfGas() { return HALF_GAS; }, get mergeGas() { return MERGE_GAS; }, set mergeGas(v) { MERGE_GAS = !!v; }, set halfGas(v) { HALF_GAS = !!v; }, set noitaGas(v) { NOITA_GAS = !!v; },
+    get altLiq() { return ALT_LIQ; }, set altLiq(v) { ALT_LIQ = !!v; }, get altGas() { return ALT_GAS; }, get halfGas() { return HALF_GAS; }, get mergeGas() { return MERGE_GAS; }, set mergeGas(v) { MERGE_GAS = !!v; }, set halfGas(v) { HALF_GAS = !!v; }, set altGas(v) { ALT_GAS = !!v; },
     smokeTune: ST, smokeDef: SOOT_DEF, fgasTune: FGT, fgasDef: FG_DEF, toxTune: TXT, toxDef: TOX_DEF, reseed: s => { seed = s >>> 0 || 1; }, W, H, mat, burn, elec, life, conc, shade, vel, hv, stainM, stainA, crackFx, shatterSmall, stamp, particles, events, broken, tileDirty, hooks, wake, markRect, step, paint, rect, setCell, igniteArea, explode, zap, counts, render, clear,
     get frame() { return frame; }, get activeCells() { return lastActiveCells; }, get activeChunks() { return lastActiveChunks; },
     rects: cur, wakeAll() { markRect(0, 0, W - 1, H - 1); },

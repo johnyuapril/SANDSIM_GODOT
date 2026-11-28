@@ -153,7 +153,7 @@ void SandWorld::set_tune(const String &group, const String &key, double value) {
 	if (!world) return;
 	if (group == "mode") {
 		bool v = value != 0;
-		if (key == "noita_liquid") world->NOITA_LIQ = v; else if (key == "noita_gas") world->NOITA_GAS = v;
+		if (key == "alt_liquid") world->ALT_LIQ = v; else if (key == "alt_gas") world->ALT_GAS = v;
 		else if (key == "half_gas") world->HALF_GAS = v; else if (key == "merge_gas") world->MERGE_GAS = v;
 		return;
 	}
@@ -163,7 +163,7 @@ void SandWorld::set_tune(const String &group, const String &key, double value) {
 double SandWorld::get_tune(const String &group, const String &key) const {
 	if (!world) return 0;
 	if (group == "mode") {
-		if (key == "noita_liquid") return world->NOITA_LIQ; if (key == "noita_gas") return world->NOITA_GAS;
+		if (key == "alt_liquid") return world->ALT_LIQ; if (key == "alt_gas") return world->ALT_GAS;
 		if (key == "half_gas") return world->HALF_GAS; if (key == "merge_gas") return world->MERGE_GAS; return 0;
 	}
 	double *p = tune_ptr(world.get(), group, key); return p ? *p : 0;

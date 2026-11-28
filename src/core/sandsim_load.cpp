@@ -30,7 +30,7 @@ static bool build_table(MatTable &T, const JVal &mats, const JVal &rx, int RES, 
 		T.gascD[i] = T.gascF[i] = 0; T.hasGasc[i] = 0;
 		T.glift[i] = T.gjit[i] = T.gflw[i] = T.gspd[i] = T.glat[i] = T.gspl[i] = 0;
 		T.hasGlift[i] = T.hasGjit[i] = T.hasGflw[i] = T.hasGspd[i] = T.hasGlat[i] = T.hasGspl[i] = 0;
-		T.hasGnoi[i] = 0; for (int k = 0; k < 4; k++) T.gnoi[i][k] = 0;
+		T.hasGprob[i] = 0; for (int k = 0; k < 4; k++) T.gprob[i][k] = 0;
 	}
 	T.ids.clear(); T.names.clear(); T.tags.clear(); T.color.clear();
 	for (auto &m : mats.a) {
@@ -79,7 +79,7 @@ static bool build_table(MatTable &T, const JVal &mats, const JVal &rx, int RES, 
 			if (g->has("speed")) { T.hasGspd[i] = 1; T.gspd[i] = g->num("speed", 0); }
 			if (g->has("lateral")) { T.hasGlat[i] = 1; T.glat[i] = g->num("lateral", 0); }
 			if (g->has("split")) { T.hasGspl[i] = 1; T.gspl[i] = g->num("split", 0); }
-			if (const JVal *q = g->get("noita")) { if (q->a.size() < 4) { err = "gas.noita는 4개: " + T.ids[i]; return false; } T.hasGnoi[i] = 1; for (int k = 0; k < 4; k++) T.gnoi[i][k] = q->a[k].n; }
+			if (const JVal *q = g->get("prob")) { if (q->a.size() < 4) { err = "gas.prob는 4개: " + T.ids[i]; return false; } T.hasGprob[i] = 1; for (int k = 0; k < 4; k++) T.gprob[i][k] = q->a[k].n; }
 		}
 		if (m.flag("soluble")) T.SOLU[i] = 1;
 		if (m.flag("mixes")) T.MIXG[i] = 1;

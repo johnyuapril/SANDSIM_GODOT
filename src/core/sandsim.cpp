@@ -58,8 +58,8 @@ static const double PI = 3.141592653589793;
 static inline int trunc32(double v) { return (int)v; } // 원본 `| 0` (값이 작아 int 범위 안)
 
 void World::applyTunes() {
-	if (SOOT >= 0) { M.gascF[SOOT] = ST.fade; lifeK[SOOT] = (float)ST.life; M.hasGnoi[SOOT] = 1; M.gnoi[SOOT][0] = ST.gs; M.gnoi[SOOT][1] = ST.gu; M.gnoi[SOOT][2] = ST.gh; M.gnoi[SOOT][3] = ST.gd; }
-	if (SMOKE >= 0) { M.gascF[SMOKE] = SMK.fade; lifeK[SMOKE] = (float)SMK.life; M.hasGnoi[SMOKE] = 1; M.gnoi[SMOKE][0] = ST.gs; M.gnoi[SMOKE][1] = ST.gu; M.gnoi[SMOKE][2] = ST.gh; M.gnoi[SMOKE][3] = ST.gd; }
+	if (SOOT >= 0) { M.gascF[SOOT] = ST.fade; lifeK[SOOT] = (float)ST.life; M.hasGprob[SOOT] = 1; M.gprob[SOOT][0] = ST.gs; M.gprob[SOOT][1] = ST.gu; M.gprob[SOOT][2] = ST.gh; M.gprob[SOOT][3] = ST.gd; }
+	if (SMOKE >= 0) { M.gascF[SMOKE] = SMK.fade; lifeK[SMOKE] = (float)SMK.life; M.hasGprob[SMOKE] = 1; M.gprob[SMOKE][0] = ST.gs; M.gprob[SMOKE][1] = ST.gu; M.gprob[SMOKE][2] = ST.gh; M.gprob[SMOKE][3] = ST.gd; }
 	if (FGAS >= 0) {
 		const int FG = FGAS;
 		M.hasGlift[FG] = 1; M.glift[FG] = FGT.lift; M.hasGflw[FG] = 1; M.gflw[FG] = FGT.flow; M.hasGjit[FG] = 1; M.gjit[FG] = FGT.jit ? FGT.jit : 1e-4;
@@ -229,7 +229,7 @@ void World::stepGas(int i, int x, int y, int m, int K) {
 			return;
 		}
 	}
-	if (NOITA_GAS) { noitaGas(i, x, y, m); return; }
+	if (ALT_GAS) { altGas(i, x, y, m); return; }
 	if (burn[i] == 0) {
 		const double gD = M.hasGasc[m] ? M.gascD[m] : M.gascD[AIR], gF = M.hasGasc[m] ? M.gascF[m] : M.gascF[AIR];
 		const int r = trunc32(rnd() * 4), nx = x + (r == 0 ? -1 : r == 1 ? 1 : 0), ny = y + (r == 2 ? -1 : r == 3 ? 1 : 0);
@@ -300,9 +300,9 @@ void World::stepGas(int i, int x, int y, int m, int K) {
 		hv[ci] = (float)ax; vel[ci] = (float)ay;
 		return;
 	}
-	if (M.hasGnoi[m]) {
+	if (M.hasGprob[m]) {
 		if (m == SOOT) { smokeCnt++; if (smokeK < 1 && rnd() < (1 - smokeK) * 0.012) { setCell(x, y, AIR); return; } }
-		const double *q = M.gnoi[m]; if (rnd() * 101 >= q[0]) return;
+		const double *q = M.gprob[m]; if (rnd() * 101 >= q[0]) return;
 		auto can = [&](int xx, int yy) -> bool {
 			if (xx < 0 || yy < 0 || xx >= W || yy >= H) return false; const int t = mat[yy * W + xx]; if (t == AIR) return true;
 			if (kindOf[t] != 0 || t == m) return false; return rnd() * 101 > 74 && densOf[t] > densOf[m];
@@ -346,7 +346,7 @@ void World::stepCell(int x, int y) {
 	const int k = kindOf[m];
 	if (k == 3 && !ANYA[m] && !burn[i] && !elec[i] && !hotOf[m]) return;
 	int K = 1;
-	if (k == 0 && HALF_GAS && M.hasGlift[m] && burn[i] == 0 && !elec[i] && !NOITA_GAS) { fallN[i] ^= 1; if (fallN[i]) { wake(x, y); if (m == SOOT) smokeCnt++; return; } K = 2; }
+	if (k == 0 && HALF_GAS && M.hasGlift[m] && burn[i] == 0 && !elec[i] && !ALT_GAS) { fallN[i] ^= 1; if (fallN[i]) { wake(x, y); if (m == SOOT) smokeCnt++; return; } K = 2; }
 
 	if (SOLU[m]) { dilute(i, x, y, m); if (mat[i] != m) return; }
 	// 1) 반응 표
@@ -426,7 +426,7 @@ void World::stepCell(int x, int y) {
 	if (k == 4) {
 		wake(x, y);
 		if (heatNeighbor(x, y, true)) { setCell(x, y, rnd() < 0.5 ? STEAM : AIR); return; }
-		if (NOITA_GAS) { noitaFire(i, x, y, m); return; }
+		if (ALT_GAS) { altFire(i, x, y, m); return; }
 		life[i] = (uint16_t)(life[i] - 1);
 		if (life[i] == 0) { setCell(x, y, rnd() < ST.endRate * smokeK ? SOOT : AIR); return; }
 		{ const int gk = trunc32(y / (double)VS) * VGW + trunc32(x / (double)VS); DV[gk] = (float)(DV[gk] - ST.heat); velUsed = frame; }
@@ -800,7 +800,7 @@ void World::slimeStep(int i, int x, int y, int m) {
 }
 bool World::gFree(int xx, int yy) { return xx >= 0 && yy >= 0 && xx < W && yy < H && mat[yy * W + xx] == AIR; }
 bool World::gasCan(int m, int j) { const int d = mat[j]; if (d == AIR) return true; if (kindOf[d] != 0 || d == m) return false; return rnd() < 0.26 && densOf[m] < densOf[d]; }
-void World::noitaGas(int i, int x, int y, int m) {
+void World::altGas(int i, int x, int y, int m) {
 	if (rnd() * 101 >= 51) { wake(x, y); return; }
 	if (y > 0 && gasCan(m, i - W)) { swapc(i, i - W, x, y, x, y - 1); fallN[i - W] = 0; return; }
 	int d = dir[i] == 1 ? 1 : (rnd() < 0.5 ? 1 : -1); // 원본의 `dir[i] === 255`는 Int8Array라 늘 거짓
@@ -808,7 +808,7 @@ void World::noitaGas(int i, int x, int y, int m) {
 	if (y + 1 < H && rnd() < 0.9 && mat[i + W] == AIR) { swapc(i, i + W, x, y, x, y + 1); fallN[i + W] = 0; return; }
 	if (fallN[i] < 100) { fallN[i]++; wake(x, y); }
 }
-void World::noitaFire(int i, int x, int y, int m) {
+void World::altFire(int i, int x, int y, int m) {
 	(void)m; int ci = i, cx = x, cy = y;
 	if (rnd() < 0.35) {
 		if (cy > 0 && mat[ci - W] == AIR) { swapc(ci, ci - W, cx, cy, cx, cy - 1); ci -= W; cy--; }
@@ -817,7 +817,7 @@ void World::noitaFire(int i, int x, int y, int m) {
 	if (rnd() < 1.0 / 16) setCell(cx, cy, rnd() < ST.endRate * smokeK ? SOOT : AIR);
 }
 
-// 수면 고르기(원본 liquidStep / noitaLiquid에 똑같이 있는 부분)
+// 수면 고르기(원본 liquidStep / altLiquid에 똑같이 있는 부분)
 void World::levelScan(int &ci, int &cx, int cy, double &h, bool &moved, int m, double fl, bool &died) {
 	const int D = (int)spreadOf[m]; const int s0 = h > 0 ? 1 : h < 0 ? -1 : (rnd() < 0.5 ? -1 : 1);
 	for (int si = 0; si < 2; si++) {
@@ -849,7 +849,7 @@ void World::levelScan(int &ci, int &cx, int cy, double &h, bool &moved, int m, d
 	}
 }
 
-void World::noitaLiquid(int i, int x, int y, int m) {
+void World::altLiquid(int i, int x, int y, int m) {
 	const double g = 0.25 * gravOf[m], fl = flowSpdOf[m], dmp = dampOf[m];
 	int ci = i, cx = x, cy = y; bool fell = false, moved = false; double v = vel[i], h = hv[i];
 	const bool fast = g <= v;
@@ -907,7 +907,7 @@ void World::noitaLiquid(int i, int x, int y, int m) {
 
 void World::liquidStep(int i, int x, int y, int m) {
 	if (stickOf[m] > 0) { slimeStep(i, x, y, m); return; }
-	if (NOITA_LIQ) { noitaLiquid(i, x, y, m); return; }
+	if (ALT_LIQ) { altLiquid(i, x, y, m); return; }
 	if (y > 0 && y + 2 < H && (kindOf[mat[i - W]] == 1 || kindOf[mat[i + W]] == 1) && mat[i - W] != m && mat[i + W] != m && !((x > 0 && mat[i - 1] == m) && (x + 1 < W && mat[i + 1] == m)) && rnd() < 0.5) {
 		int up = 0;
 		for (int yy = y - 1, d = 0; yy >= 0 && d < 60 * RES; yy--, d++) { const int t = mat[yy * W + x]; const int kt = kindOf[t]; if (kt == 1) continue; up = kt == 2 ? 1 : (kt == 0 || kt == 4) ? -1 : 0; break; }

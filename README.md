@@ -66,6 +66,12 @@ sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
 1. PC에서: Android Studio의 SDK Manager > SDK Tools에서 "NDK (Side by side)" 28.1.13356709를 설치하고, 이 폴더에 godot-cpp를 받은 뒤(`git clone -b 4.5 https://github.com/godotengine/godot-cpp`) `build_android.bat`를 실행. `project/bin/libsandsim.android.*.so` 4개가 생깁니다.
 2. GitHub에 올리면 `.github/workflows/build.yml`이 윈도우·리눅스·안드로이드를 모두 빌드해 Actions의 Artifacts로 줍니다.
 
+**휴대폰의 Godot 에디터 앱에서 바로 열기:**
+1. GitHub 저장소 첫 화면에서 Code > Download ZIP으로 받아 휴대폰 **내장 저장소**(예: 문서 폴더)에 풉니다. SD카드는 피하세요(에디터가 확장 파일을 못 옮기는 버그가 보고됨).
+2. Godot 앱 > 가져오기(Import) > 푼 폴더의 `project/project.godot`을 고릅니다.
+3. 오른쪽 위 ▶로 실행합니다. 처음 열 때 가져오기가 조금 걸립니다.
+안드로이드 에디터의 C++ 확장 지원은 아직 덜 다듬어져 있어서, "SandWorld를 찾을 수 없다" 같은 오류가 나면 PC에서 APK로 내보내 설치하세요.
+
 **휴대폰에서 조작:** 키보드·휠·오른쪽 클릭으로 하던 것은 모두 위쪽 버튼으로 됩니다(지우개, 붓 −/+, 멈춤, 한 단계, 비우기, 장면 ◀▶). 물질 줄은 옆으로 밀어서 봅니다. 화면은 가로로 고정되고 기기 크기에 맞게 늘어납니다.
 
 **성능 권장값:** PC에서 600×340칸, `res = 1` 한 단계가 0.1~2ms라서 보통 휴대폰(3~5배 느림)에서도 60fps 안에 들어옵니다. `res = 2`는 칸이 4배라 휴대폰에서는 권하지 않습니다. 느리면 `grid_width/grid_height`를 줄이세요(예: 480×272). 그러면 실험 장면 좌표도 같이 줄여야 합니다. 렌더러는 GL Compatibility라 안드로이드에서 그대로 됩니다.
