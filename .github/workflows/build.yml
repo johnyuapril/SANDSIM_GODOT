@@ -37,3 +37,25 @@ jobs:
         with:
           name: sandsim-${{ matrix.name }}
           path: project/bin/
+  # 빌드된 라이브러리를 저장소의 project/bin에 넣어 둔다(ZIP만 받으면 바로 쓰게). 같은 커밋에서 다시 돌지 않게 [skip ci]
+  publish:
+    needs: [test, build]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: arts
+          pattern: sandsim-*
+          merge-multiple: true
+      - name: project/bin 갱신
+        run: |
+          cp arts/* project/bin/
+          ls -la project/bin
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add project/bin
+          git diff --cached --quiet || (git commit -m "빌드된 라이브러리 갱신 [skip ci]" && git push)
