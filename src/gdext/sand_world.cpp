@@ -1,0 +1,281 @@
+#include "sand_world.h"
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/world2d.hpp>
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+using namespace godot;
+
+SandWorld::SandWorld() {}
+SandWorld::~SandWorld() {}
+
+void SandWorld::_ready() {
+	if (Engine::get_singleton()->is_editor_hint()) return;
+	if (!world) setup();
+}
+
+bool SandWorld::setup() {
+	String mj = FileAccess::get_file_as_string(materials_path), rj = FileAccess::get_file_as_string(reactions_path);
+	if (mj.is_empty()) { UtilityFunctions::push_error("SandWorld: 물질 파일을 못 읽음: ", materials_path); return false; }
+	CharString a = mj.utf8(), b = rj.utf8();
+	world = std::make_unique<sandsim::World>(std::string(a.get_data()), rj.is_empty() ? std::string("[]") : std::string(b.get_data()), res, grid_width, grid_height);
+	if (!world->error.empty()) {
+		UtilityFunctions::push_error("SandWorld: ", String::utf8(world->error.c_str()));
+		world.reset();
+		return false;
+	}
+	if (pending_seed) world->reseed(pending_seed);
+	bodies.reset();
+	if (rigid) bodies = std::make_unique<SandBodies>(world.get(), physics_scale);
+	world->hookExplode = [this](int x, int y, int r, double p) { if (bodies) bodies->onExplode(x, y, r, p); emit_signal("exploded", x, y, r, p); };
+	pixels.resize((int64_t)world->W * world->H * 4);
+	image = Image::create_empty(world->W, world->H, false, Image::FORMAT_RGBA8);
+	texture = ImageTexture::create_from_image(image);
+	upload();
+	return true;
+}
+
+void SandWorld::set_seed(int64_t s) { pending_seed = (uint32_t)s; if (world) world->reseed((uint32_t)s); }
+int64_t SandWorld::get_seed() const { return world ? (int64_t)world->seed : (int64_t)pending_seed; }
+
+void SandWorld::_process(double) {}
+void SandWorld::_physics_process(double) {
+	if (Engine::get_singleton()->is_editor_hint() || !world) return;
+	tick();
+}
+// 한 틱: 덩어리 찍기 → 시뮬 RES번 → 무너짐 검사 → 그리기(덩어리가 찍힌 상태) → 덩어리 지우기·힘 → (Godot 물리 진행)
+void SandWorld::tick() {
+	if (bodies) bodies->postStep();
+	if (running) for (int k = 0; k < world->RES; k++) world->step();
+	if (bodies) bodies->collapse();
+	if (auto_draw) upload();
+	if (bodies) bodies->preStep();
+}
+void SandWorld::_notification(int what) {
+	if (what == NOTIFICATION_EXIT_TREE) bodies.reset();
+}
+
+void SandWorld::upload() {
+	if (!world) return;
+	world->render(pixels.ptrw());
+	image->set_data(world->W, world->H, false, Image::FORMAT_RGBA8, pixels);
+	texture->update(image);
+	queue_redraw();
+}
+
+Ref<Image> SandWorld::render_image() { upload(); return image; }
+
+void SandWorld::_draw() {
+	if (!auto_draw || texture.is_null() || !world) return;
+	const float s = cell_size / (float)world->RES;
+	draw_texture_rect(texture, Rect2(0, 0, world->W * s, world->H * s), false);
+}
+
+void SandWorld::step(int n) { if (world) for (int k = 0; k < n; k++) world->step(); }
+void SandWorld::clear() { if (bodies) bodies->clear(); if (world) world->clear(); }
+void SandWorld::set_cell(int x, int y, int m) { if (in_bounds(x, y) && valid_mat(m)) world->setCell(x, y, m); }
+int SandWorld::get_cell(int x, int y) const {
+	if (!in_bounds(x, y)) return -1;
+	const int m = world->mat[y * world->W + x];
+	if (bodies && m == world->AIR) { int bm = -1; if (bodies->bodyAtGeom(x, y, &bm)) return bm; }   // 틱 사이에는 덩어리가 지워져 있으므로 모양으로 찾음
+	return m;
+}
+void SandWorld::paint(int x, int y, int r, int m, double prob) { if (world && valid_mat(m)) world->paint(x, y, r, m, prob); }
+void SandWorld::fill_rect(int x0, int y0, int x1, int y1, int m, double prob) { if (world && valid_mat(m)) world->rect(x0, y0, x1, y1, m, prob); }
+void SandWorld::explode(int x, int y, int r, double power) { if (world) world->explode(x, y, r, power); }
+void SandWorld::ignite(int x, int y, int r) { if (world) world->igniteArea(x, y, r); }
+int SandWorld::zap(int x, int y) { return world ? world->zap(x, y) : 0; }
+void SandWorld::wake_all() { if (world) world->wakeAll(); }
+
+int SandWorld::material_id(const String &id) const { return world ? world->M.id(std::string(id.utf8().get_data())) : -1; }
+PackedStringArray SandWorld::material_ids() const {
+	PackedStringArray r; if (!world) return r;
+	for (auto &s : world->M.ids) r.push_back(String::utf8(s.c_str()));
+	return r;
+}
+Dictionary SandWorld::material_info(int m) const {
+	Dictionary d; if (!valid_mat(m)) return d;
+	const auto &T = world->M;
+	static const char *kinds[] = { "gas", "powder", "liquid", "static", "fire" };
+	d["id"] = String::utf8(T.ids[m].c_str()); d["name"] = String::utf8(T.names[m].c_str());
+	d["kind"] = kinds[T.kindOf[m] < 5 ? T.kindOf[m] : 0];
+	d["color"] = Color(T.color[m][0] / 255.0, T.color[m][1] / 255.0, T.color[m][2] / 255.0);
+	d["density"] = T.densOf[m];
+	return d;
+}
+Dictionary SandWorld::counts() const {
+	Dictionary d; if (!world) return d;
+	std::vector<int> c = world->counts();
+	for (int i = 0; i < world->M.N; i++) if (c[i]) d[String::utf8(world->M.ids[i].c_str())] = c[i];
+	return d;
+}
+int SandWorld::get_frame() const { return world ? world->frame : 0; }
+int SandWorld::get_active_cells() const { return world ? world->lastActiveCells : 0; }
+int SandWorld::get_active_chunks() const { return world ? world->lastActiveChunks : 0; }
+int SandWorld::get_particle_count() const { return world ? (int)world->particles.size() : 0; }
+int SandWorld::get_width() const { return world ? world->W : grid_width * res; }
+int SandWorld::get_height() const { return world ? world->H : grid_height * res; }
+bool SandWorld::is_burning(int x, int y) const { return in_bounds(x, y) && world->burn[y * world->W + x] > 0; }
+
+PackedByteArray SandWorld::get_material_bytes() const {
+	PackedByteArray b; if (!world) return b;
+	b.resize(world->S); memcpy(b.ptrw(), world->mat, world->S);
+	return b;
+}
+
+static double *tune_ptr(sandsim::World *w, const String &g, const String &k) {
+	if (!w) return nullptr;
+	std::string key = k.utf8().get_data();
+	auto soot = [&](sandsim::SootTune &t) -> double * {
+		if (key == "gs") return &t.gs; if (key == "gu") return &t.gu; if (key == "gh") return &t.gh; if (key == "gd") return &t.gd;
+		if (key == "rate") return &t.rate; if (key == "endRate") return &t.endRate; if (key == "life") return &t.life; if (key == "fade") return &t.fade;
+		if (key == "lift") return &t.lift; if (key == "lat") return &t.lat; if (key == "jit") return &t.jit; if (key == "heat") return &t.heat;
+		if (key == "burnHeat") return &t.burnHeat; if (key == "upMax") return &t.upMax; if (key == "swirl") return &t.swirl; if (key == "press") return &t.press;
+		if (key == "scatter") return &t.scatter; if (key == "cap") return &t.cap; return nullptr;
+	};
+	if (g == "soot") return soot(w->ST);
+	if (g == "smoke") return soot(w->SMK);
+	if (g == "fgas") {
+		auto &t = w->FGT;
+		if (key == "lift") return &t.lift; if (key == "flow") return &t.flow; if (key == "jit") return &t.jit; if (key == "speed") return &t.speed; if (key == "split") return &t.split;
+		if (key == "fade") return &t.fade; if (key == "life") return &t.life; if (key == "ignite") return &t.ignite; if (key == "sweep") return &t.sweep; if (key == "boomConc") return &t.boomConc;
+	}
+	if (g == "tox") {
+		auto &t = w->TXT;
+		if (key == "move") return &t.move; if (key == "scan") return &t.scan; if (key == "split") return &t.split; if (key == "fade") return &t.fade; if (key == "life") return &t.life;
+		if (key == "ignite") return &t.ignite; if (key == "minConc") return &t.minConc; if (key == "sweep") return &t.sweep;
+	}
+	return nullptr;
+}
+void SandWorld::set_tune(const String &group, const String &key, double value) {
+	if (!world) return;
+	if (group == "mode") {
+		bool v = value != 0;
+		if (key == "noita_liquid") world->NOITA_LIQ = v; else if (key == "noita_gas") world->NOITA_GAS = v;
+		else if (key == "half_gas") world->HALF_GAS = v; else if (key == "merge_gas") world->MERGE_GAS = v;
+		return;
+	}
+	if (double *p = tune_ptr(world.get(), group, key)) *p = value;
+	else UtilityFunctions::push_warning("SandWorld.set_tune: 모르는 값 ", group, ".", key);
+}
+double SandWorld::get_tune(const String &group, const String &key) const {
+	if (!world) return 0;
+	if (group == "mode") {
+		if (key == "noita_liquid") return world->NOITA_LIQ; if (key == "noita_gas") return world->NOITA_GAS;
+		if (key == "half_gas") return world->HALF_GAS; if (key == "merge_gas") return world->MERGE_GAS; return 0;
+	}
+	double *p = tune_ptr(world.get(), group, key); return p ? *p : 0;
+}
+void SandWorld::set_record_events(bool v) { if (world) world->recordEvents = v; }
+Dictionary SandWorld::take_events() {
+	Dictionary d; if (!world) return d;
+	for (auto &kv : world->events) d[String::utf8(kv.first.c_str())] = kv.second;
+	world->events.clear();
+	return d;
+}
+
+int SandWorld::add_barrel(int x, int y, int content, int radius) { if (!bodies || !valid_mat(content)) return 0; SBody *B = bodies->addBarrel(x, y, content, radius); return B ? B->id : 0; }
+int SandWorld::add_crate(int x, int y, int size) { if (!bodies) return 0; SBody *B = bodies->addCrate(x, y, size); return B ? B->id : 0; }
+int SandWorld::add_boulder(int x, int y, int radius, int material) { if (!bodies) return 0; SBody *B = bodies->addBoulder(x, y, radius, material); return B ? B->id : 0; }
+int SandWorld::add_bridge(int x0, int x1, int y) { if (!bodies) return 0; return (int)bodies->addBridge(x0, x1, y).size(); }
+void SandWorld::hit(int x, int y, double vx, double vy, double damage) { if (bodies) bodies->hit(x, y, vx, vy, damage); }
+void SandWorld::press(double x, double y, double kg) { if (bodies) bodies->press(x, y, kg); }
+Dictionary SandWorld::rigid_stats() const {
+	Dictionary d; if (!bodies) return d;
+	for (auto &kv : bodies->stats) d[String::utf8(kv.first.c_str())] = kv.second;
+	d["bodies"] = (int)bodies->bodies.size(); d["joints"] = (int)bodies->joints.size();
+	return d;
+}
+Array SandWorld::get_bodies() const {
+	Array a; if (!bodies) return a;
+	for (SBody *B : bodies->bodies) {
+		Dictionary d; d["id"] = B->id; d["kind"] = String::utf8(B->kind.c_str()); d["cell"] = Vector2((real_t)B->px, (real_t)B->py); d["angle"] = B->ang;
+		d["cells"] = B->n; d["speed"] = B->speed; d["still"] = B->still; d["skip"] = B->skip; d["submerged"] = B->sub;
+		a.push_back(d);
+	}
+	return a;
+}
+Vector2 SandWorld::cell_to_global(Vector2 c) const { const float s = cell_size / (float)(world ? world->RES : res); return get_global_transform().xform(c * s); }
+Vector2 SandWorld::global_to_cell(Vector2 p) const { const float s = cell_size / (float)(world ? world->RES : res); return get_global_transform().affine_inverse().xform(p) / s; }
+
+void SandWorld::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_rigid_bodies", "v"), &SandWorld::set_rigid_bodies);
+	ClassDB::bind_method(D_METHOD("get_rigid_bodies"), &SandWorld::get_rigid_bodies);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rigid_bodies"), "set_rigid_bodies", "get_rigid_bodies");
+	ClassDB::bind_method(D_METHOD("set_physics_scale", "v"), &SandWorld::set_physics_scale);
+	ClassDB::bind_method(D_METHOD("get_physics_scale"), &SandWorld::get_physics_scale);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "physics_scale"), "set_physics_scale", "get_physics_scale");
+	ClassDB::bind_method(D_METHOD("add_barrel", "x", "y", "content", "radius"), &SandWorld::add_barrel, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("add_crate", "x", "y", "size"), &SandWorld::add_crate, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("add_boulder", "x", "y", "radius", "material"), &SandWorld::add_boulder, DEFVAL(-1), DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("add_bridge", "x0", "x1", "y"), &SandWorld::add_bridge);
+	ClassDB::bind_method(D_METHOD("hit", "x", "y", "vx", "vy", "damage"), &SandWorld::hit);
+	ClassDB::bind_method(D_METHOD("press", "x", "y", "kg"), &SandWorld::press);
+	ClassDB::bind_method(D_METHOD("get_body_count"), &SandWorld::get_body_count);
+	ClassDB::bind_method(D_METHOD("body_id_at", "x", "y"), &SandWorld::body_id_at);
+	ClassDB::bind_method(D_METHOD("rigid_stats"), &SandWorld::rigid_stats);
+	ClassDB::bind_method(D_METHOD("get_bodies"), &SandWorld::get_bodies);
+	ClassDB::bind_method(D_METHOD("cell_to_global", "cell"), &SandWorld::cell_to_global);
+	ClassDB::bind_method(D_METHOD("global_to_cell", "pos"), &SandWorld::global_to_cell);
+	ClassDB::bind_method(D_METHOD("set_grid_width", "v"), &SandWorld::set_grid_width);
+	ClassDB::bind_method(D_METHOD("get_grid_width"), &SandWorld::get_grid_width);
+	ClassDB::bind_method(D_METHOD("set_grid_height", "v"), &SandWorld::set_grid_height);
+	ClassDB::bind_method(D_METHOD("get_grid_height"), &SandWorld::get_grid_height);
+	ClassDB::bind_method(D_METHOD("set_res", "v"), &SandWorld::set_res);
+	ClassDB::bind_method(D_METHOD("get_res"), &SandWorld::get_res);
+	ClassDB::bind_method(D_METHOD("set_materials_path", "p"), &SandWorld::set_materials_path);
+	ClassDB::bind_method(D_METHOD("get_materials_path"), &SandWorld::get_materials_path);
+	ClassDB::bind_method(D_METHOD("set_reactions_path", "p"), &SandWorld::set_reactions_path);
+	ClassDB::bind_method(D_METHOD("get_reactions_path"), &SandWorld::get_reactions_path);
+	ClassDB::bind_method(D_METHOD("set_running", "v"), &SandWorld::set_running);
+	ClassDB::bind_method(D_METHOD("is_running"), &SandWorld::is_running);
+	ClassDB::bind_method(D_METHOD("set_auto_draw", "v"), &SandWorld::set_auto_draw);
+	ClassDB::bind_method(D_METHOD("get_auto_draw"), &SandWorld::get_auto_draw);
+	ClassDB::bind_method(D_METHOD("set_cell_size", "v"), &SandWorld::set_cell_size);
+	ClassDB::bind_method(D_METHOD("get_cell_size"), &SandWorld::get_cell_size);
+	ClassDB::bind_method(D_METHOD("set_seed", "s"), &SandWorld::set_seed);
+	ClassDB::bind_method(D_METHOD("get_seed"), &SandWorld::get_seed);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "grid_width"), "set_grid_width", "get_grid_width");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "grid_height"), "set_grid_height", "get_grid_height");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "res", PROPERTY_HINT_RANGE, "1,4,1"), "set_res", "get_res");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "materials_path", PROPERTY_HINT_FILE, "*.json"), "set_materials_path", "get_materials_path");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "reactions_path", PROPERTY_HINT_FILE, "*.json"), "set_reactions_path", "get_reactions_path");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "running"), "set_running", "is_running");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_draw"), "set_auto_draw", "get_auto_draw");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cell_size"), "set_cell_size", "get_cell_size");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "seed"), "set_seed", "get_seed");
+
+	ClassDB::bind_method(D_METHOD("setup"), &SandWorld::setup);
+	ClassDB::bind_method(D_METHOD("is_ready_world"), &SandWorld::is_ready_world);
+	ClassDB::bind_method(D_METHOD("step", "n"), &SandWorld::step, DEFVAL(1));
+	ClassDB::bind_method(D_METHOD("clear"), &SandWorld::clear);
+	ClassDB::bind_method(D_METHOD("set_cell", "x", "y", "material"), &SandWorld::set_cell);
+	ClassDB::bind_method(D_METHOD("get_cell", "x", "y"), &SandWorld::get_cell);
+	ClassDB::bind_method(D_METHOD("paint", "x", "y", "radius", "material", "prob"), &SandWorld::paint, DEFVAL(1.0));
+	ClassDB::bind_method(D_METHOD("fill_rect", "x0", "y0", "x1", "y1", "material", "prob"), &SandWorld::fill_rect, DEFVAL(1.0));
+	ClassDB::bind_method(D_METHOD("explode", "x", "y", "radius", "power"), &SandWorld::explode);
+	ClassDB::bind_method(D_METHOD("ignite", "x", "y", "radius"), &SandWorld::ignite);
+	ClassDB::bind_method(D_METHOD("zap", "x", "y"), &SandWorld::zap);
+	ClassDB::bind_method(D_METHOD("wake_all"), &SandWorld::wake_all);
+	ClassDB::bind_method(D_METHOD("material_id", "id"), &SandWorld::material_id);
+	ClassDB::bind_method(D_METHOD("material_ids"), &SandWorld::material_ids);
+	ClassDB::bind_method(D_METHOD("material_info", "material"), &SandWorld::material_info);
+	ClassDB::bind_method(D_METHOD("counts"), &SandWorld::counts);
+	ClassDB::bind_method(D_METHOD("get_frame"), &SandWorld::get_frame);
+	ClassDB::bind_method(D_METHOD("get_active_cells"), &SandWorld::get_active_cells);
+	ClassDB::bind_method(D_METHOD("get_active_chunks"), &SandWorld::get_active_chunks);
+	ClassDB::bind_method(D_METHOD("get_particle_count"), &SandWorld::get_particle_count);
+	ClassDB::bind_method(D_METHOD("get_width"), &SandWorld::get_width);
+	ClassDB::bind_method(D_METHOD("get_height"), &SandWorld::get_height);
+	ClassDB::bind_method(D_METHOD("is_burning", "x", "y"), &SandWorld::is_burning);
+	ClassDB::bind_method(D_METHOD("get_texture"), &SandWorld::get_texture);
+	ClassDB::bind_method(D_METHOD("render_image"), &SandWorld::render_image);
+	ClassDB::bind_method(D_METHOD("get_material_bytes"), &SandWorld::get_material_bytes);
+	ClassDB::bind_method(D_METHOD("set_tune", "group", "key", "value"), &SandWorld::set_tune);
+	ClassDB::bind_method(D_METHOD("get_tune", "group", "key"), &SandWorld::get_tune);
+	ClassDB::bind_method(D_METHOD("set_record_events", "on"), &SandWorld::set_record_events);
+	ClassDB::bind_method(D_METHOD("take_events"), &SandWorld::take_events);
+	ADD_SIGNAL(MethodInfo("exploded", PropertyInfo(Variant::INT, "x"), PropertyInfo(Variant::INT, "y"), PropertyInfo(Variant::INT, "radius"), PropertyInfo(Variant::FLOAT, "power")));
+}

@@ -1,0 +1,87 @@
+# 모래 시뮬 C++ 엔진 (Godot 4.5 GDExtension)
+
+동굴 서바이벌 v36의 칸 시뮬레이션(모래·물·기름·산·용암·점액·기체·불·폭발·전기·반응)을 C++로 옮긴 Godot 확장입니다.
+원본 JS와 **같은 난수 씨앗이면 칸 하나까지 똑같은 결과**가 나오고, 3~5배 빠릅니다.
+
+## 폴더
+
+| 경로 | 내용 |
+| --- | --- |
+| `project/` | **Godot에서 여는 폴더.** 실험 장면(`main.tscn`)과 빌드된 확장(`bin/`) |
+| `project/sandsim/data/materials.json` | 물질 표 (원본 MATDEF와 같은 칸 이름). 여기서 물질을 고치거나 더함 |
+| `project/sandsim/data/reactions.json` | 반응 표 (원본 REACTIONS와 같은 형식) |
+| `src/core/` | 엔진 코어 (Godot와 무관한 C++17). `sandsim.cpp`가 원본 `createSim`을 같은 순서로 옮긴 것 |
+| `src/gdext/` | Godot 노드 `SandWorld` |
+| `tests/` | 원본 JS와 비교하는 시나리오 14개와 실행기 |
+
+## 실행
+
+1. Godot 4.5 이상으로 `project/project.godot`를 연다 (일반판, .NET판 필요 없음)
+2. F5. 마우스 왼쪽 = 도구, 오른쪽 = 지우기, 휠 = 붓 크기, 숫자 1~9 = 장면(8 = 무너지는 다리와 흔들다리, 9 = 빈 방). 위쪽 도구: 붓·불·폭발·전기·바위·기름통·가스통·폭탄상자, 스페이스 = 멈춤, `.` = 한 단계, C = 비우기
+
+Windows용 DLL(`project/bin/libsandsim.windows.*.dll`)은 미리 빌드되어 있어 따로 컴파일할 필요가 없습니다.
+
+## GDScript에서 쓰기
+
+```gdscript
+var sim := SandWorld.new()
+sim.cell_size = 2.0            # 화면에 칸 하나를 2픽셀로
+add_child(sim)                 # _ready에서 JSON을 읽고 시뮬을 만듦 (setup()으로 직접 해도 됨)
+var water := sim.material_id("water")
+sim.paint(100, 50, 10, water)  # (x, y, 반지름, 물질)
+sim.fill_rect(0, 320, 599, 339, sim.material_id("rock"))
+sim.explode(300, 200, 8, 4.0)  # 반지름, 위력
+sim.ignite(200, 300, 4)
+sim.zap(250, 310)
+sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
+```
+
+| 속성 | 뜻 |
+| --- | --- |
+| `grid_width`, `grid_height`, `res` | 칸 수 (기본 600×340, `res`배로 촘촘하게). setup 전에 정함 |
+| `running` | 켜 두면 매 프레임 `res`번 진행 |
+| `auto_draw`, `cell_size` | 노드가 스스로 그릴지, 칸 크기 |
+| `seed` | 난수 씨앗 (같은 씨앗 = 같은 결과) |
+
+그 밖에 `get_cell`, `set_cell`, `counts()`, `material_info(id)`, `get_texture()`, `get_material_bytes()`(셰이더용 물질 번호), `set_tune("soot"|"smoke"|"fgas"|"tox"|"mode", 키, 값)`.
+
+## 강체 (Godot 물리)
+
+받침을 잃은 덩어리, 통, 바위, 흔들다리는 Godot 2D 물리(PhysicsServer2D)로 움직입니다. 원본 Box2D 코드(createRigid)와 게임의 무너짐 검사를 옮긴 것입니다.
+
+- `rigid_bodies = true`(기본)면 켜짐. 물리는 전용 공간에서 칸 1개 = `physics_scale`(기본 8)픽셀로 계산합니다 (Godot 물리는 너무 작은 몸체에서 불안정).
+- 몸체는 매 단계 칸 격자에 찍혔다가(물·모래를 밀어냄) 물리 계산 동안 빠집니다. 그래서 `get_cell`/`body_id_at`은 몸체 모양을 따로 봅니다.
+- 만들기: `add_barrel(x, y, 내용물)`, `add_crate(x, y, 내용물)`, `add_boulder(x, y, 반지름)`, `add_bridge(x0, x1, y)` (양 끝이 벽(단단한 칸)에 붙어야 함)
+- 건드리기: `hit(x, y, vx, vy, 피해)`(총알·칼 맞음), `press(x, y, 무게)`(밟기), 폭발은 자동으로 몸체를 밀고 기름통·가스통을 터뜨림
+- 보기: `get_body_count()`, `get_bodies()`(위치·각도·종류), `rigid_stats()`, `cell_to_global()`, `global_to_cell()`
+
+원본과 다른 점: Godot 핀 이음은 Box2D보다 물러서, 흔들다리는 (1) 물리 한 걸음마다 이음 위치를 다시 맞추고 (2) 이음이 붙어 있는 동안 판자를 6배 무겁게 계산합니다(받는 힘도 6배라 물에 뜨는 정도는 같음). 이음은 크게 벌어지거나, 조금 벌어진 채 0.5초 넘게 버티면 끊어집니다.
+강체는 Godot 물리라 원본과 칸 단위로 같지는 않습니다. 시험: `godot --headless --path project -s res://tests/rigid_test.gd` (7개).
+
+## 안드로이드
+
+`.gdextension`에 안드로이드(arm64 = 실제 휴대폰, x86_64 = 에뮬레이터) 라이브러리 자리가 들어 있어서, 라이브러리 파일만 `project/bin/`에 있으면 Godot의 안드로이드 내보내기가 알아서 APK에 넣습니다. 일반 내보내기 템플릿으로 되고 Gradle 빌드는 필요 없습니다.
+
+**라이브러리 만들기 (한 번만):** 이 작업 환경에서는 안드로이드 NDK를 내려받을 수 없어서 미리 빌드해 두지 못했습니다. 둘 중 하나로 만드세요.
+1. PC에서: Android Studio의 SDK Manager > SDK Tools에서 "NDK (Side by side)" 28.1.13356709를 설치하고, 이 폴더에 godot-cpp를 받은 뒤(`git clone -b 4.5 https://github.com/godotengine/godot-cpp`) `build_android.bat`를 실행. `project/bin/libsandsim.android.*.so` 4개가 생깁니다.
+2. GitHub에 올리면 `.github/workflows/build.yml`이 윈도우·리눅스·안드로이드를 모두 빌드해 Actions의 Artifacts로 줍니다.
+
+**휴대폰에서 조작:** 키보드·휠·오른쪽 클릭으로 하던 것은 모두 위쪽 버튼으로 됩니다(지우개, 붓 −/+, 멈춤, 한 단계, 비우기, 장면 ◀▶). 물질 줄은 옆으로 밀어서 봅니다. 화면은 가로로 고정되고 기기 크기에 맞게 늘어납니다.
+
+**성능 권장값:** PC에서 600×340칸, `res = 1` 한 단계가 0.1~2ms라서 보통 휴대폰(3~5배 느림)에서도 60fps 안에 들어옵니다. `res = 2`는 칸이 4배라 휴대폰에서는 권하지 않습니다. 느리면 `grid_width/grid_height`를 줄이세요(예: 480×272). 그러면 실험 장면 좌표도 같이 줄여야 합니다. 렌더러는 GL Compatibility라 안드로이드에서 그대로 됩니다.
+
+안드로이드와 같은 컴파일러(clang)로 14개 시나리오를 다시 돌려 원본과 같음을 확인했습니다(PC에서). 휴대폰의 수학 함수(sin·exp 등)가 미세하게 달라 칸 단위로 똑같지 않을 수는 있지만 게임에는 영향이 없습니다.
+
+## 다시 빌드하기 (코드를 고쳤을 때만)
+
+```
+git clone -b 4.5 https://github.com/godotengine/godot-cpp
+pip install scons
+scons platform=windows target=template_debug      # Visual Studio 2022(C++ 데스크톱 개발) 필요
+```
+
+원본과 같은 결과를 확인하려면 `sh tests/run_compare.sh` (node, g++ 필요).
+
+## 아직 안 옮긴 것
+
+- 꾸민 그리기(빛·그림자·연기 농도): 지금은 원본 `render()`와 같은 단순 색. 셰이더로 옮길 예정

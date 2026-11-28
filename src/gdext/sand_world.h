@@ -1,0 +1,126 @@
+// Godot 노드: 칸 시뮬 코어(sandsim::World)를 감싼다.
+#pragma once
+#include "core/sandsim.hpp"
+#include "sand_bodies.h"
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/classes/node2d.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <memory>
+
+namespace godot {
+
+class SandWorld : public Node2D {
+	GDCLASS(SandWorld, Node2D)
+
+public:
+	SandWorld();
+	~SandWorld();
+
+	void _ready() override;
+	void _process(double delta) override;
+	void _physics_process(double delta) override;
+	void _notification(int what);
+	void _draw() override;
+
+	// 설정 (setup() 전에 바꾼다)
+	void set_grid_width(int v) { grid_width = v; }
+	int get_grid_width() const { return grid_width; }
+	void set_grid_height(int v) { grid_height = v; }
+	int get_grid_height() const { return grid_height; }
+	void set_res(int v) { res = v < 1 ? 1 : v; }
+	int get_res() const { return res; }
+	void set_materials_path(const String &p) { materials_path = p; }
+	String get_materials_path() const { return materials_path; }
+	void set_reactions_path(const String &p) { reactions_path = p; }
+	String get_reactions_path() const { return reactions_path; }
+	void set_running(bool v) { running = v; }
+	bool is_running() const { return running; }
+	void set_auto_draw(bool v) { auto_draw = v; queue_redraw(); }
+	bool get_auto_draw() const { return auto_draw; }
+	void set_cell_size(float v) { cell_size = v; queue_redraw(); }
+	float get_cell_size() const { return cell_size; }
+	void set_physics_scale(double v) { physics_scale = v > 0.5 ? v : 0.5; }
+	double get_physics_scale() const { return physics_scale; }
+	void set_rigid_bodies(bool v) { rigid = v; }
+	bool get_rigid_bodies() const { return rigid; }
+	// 강체
+	int add_barrel(int x, int y, int content, int radius = -1);
+	int add_crate(int x, int y, int size = -1);
+	int add_boulder(int x, int y, int radius = -1, int material = -1);
+	int add_bridge(int x0, int x1, int y);
+	void hit(int x, int y, double vx, double vy, double damage);
+	void press(double x, double y, double kg);
+	int get_body_count() const { return bodies ? (int)bodies->bodies.size() : 0; }
+	int body_id_at(int x, int y) { SBody *B = bodies && in_bounds(x, y) ? bodies->bodyAtGeom(x, y) : nullptr; return B ? B->id : 0; }
+	Dictionary rigid_stats() const;
+	Array get_bodies() const;
+	Vector2 cell_to_global(Vector2 cell) const;
+	Vector2 global_to_cell(Vector2 pos) const;
+	void set_seed(int64_t s);
+	int64_t get_seed() const;
+
+	// 시뮬 조작
+	bool setup();
+	bool is_ready_world() const { return (bool)world; }
+	void step(int n = 1);
+	void clear();
+	void set_cell(int x, int y, int m);
+	int get_cell(int x, int y) const;
+	void paint(int x, int y, int r, int m, double prob = 1.0);
+	void fill_rect(int x0, int y0, int x1, int y1, int m, double prob = 1.0);
+	void explode(int x, int y, int r, double power);
+	void ignite(int x, int y, int r);
+	int zap(int x, int y);
+	void wake_all();
+
+	// 정보
+	int material_id(const String &id) const;
+	PackedStringArray material_ids() const;
+	Dictionary material_info(int m) const;
+	Dictionary counts() const;
+	int get_frame() const;
+	int get_active_cells() const;
+	int get_active_chunks() const;
+	int get_particle_count() const;
+	int get_width() const;
+	int get_height() const;
+	bool is_burning(int x, int y) const;
+
+	// 그리기용 자료
+	Ref<ImageTexture> get_texture() const { return texture; }
+	Ref<Image> render_image();
+	PackedByteArray get_material_bytes() const;   // 칸마다 물질 번호 1바이트 (셰이더용)
+
+	// 조절값: group = "soot" | "smoke" | "fgas" | "tox" | "mode"
+	void set_tune(const String &group, const String &key, double value);
+	double get_tune(const String &group, const String &key) const;
+	void set_record_events(bool v);
+	Dictionary take_events();
+
+	sandsim::World *core() { return world.get(); }
+
+protected:
+	static void _bind_methods();
+
+private:
+	std::unique_ptr<sandsim::World> world;
+	std::unique_ptr<SandBodies> bodies;
+	bool rigid = true;
+	double physics_scale = 8.0;
+	void tick();
+	int grid_width = 600, grid_height = 340, res = 1;
+	String materials_path = "res://sandsim/data/materials.json";
+	String reactions_path = "res://sandsim/data/reactions.json";
+	bool running = true, auto_draw = true;
+	float cell_size = 1.0f;
+	uint32_t pending_seed = 0;
+	PackedByteArray pixels;
+	Ref<Image> image;
+	Ref<ImageTexture> texture;
+	bool in_bounds(int x, int y) const { return world && x >= 0 && y >= 0 && x < world->W && y < world->H; }
+	bool valid_mat(int m) const { return world && m >= 0 && m < world->M.N; }
+	void upload();
+};
+
+} // namespace godot

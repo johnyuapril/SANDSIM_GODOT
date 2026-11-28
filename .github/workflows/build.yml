@@ -1,0 +1,29 @@
+# GitHub에 올리면 윈도우·리눅스·안드로이드 라이브러리를 자동으로 빌드해 "Artifacts"로 내려받게 해 준다
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone --depth 1 -b 4.5 https://github.com/godotengine/godot-cpp
+      - run: sudo apt-get update && sudo apt-get install -y scons mingw-w64
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28b
+      - name: 원본 JS와 같은지 시험
+        run: sh tests/run_compare.sh
+      - name: 빌드
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          for t in template_debug template_release; do
+            scons platform=linux target=$t -j4
+            scons platform=windows use_mingw=yes target=$t -j4
+            for a in arm64 x86_64; do scons platform=android arch=$a target=$t ANDROID_HOME= -j4; done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sandsim-bin
+          path: project/bin/

@@ -1,0 +1,32 @@
+; Godot 4 프로젝트 설정
+config_version=5
+
+[application]
+
+config/name="모래 시뮬 실험장 (C++)"
+config/description="동굴 서바이벌 칸 시뮬을 C++ GDExtension으로 옮긴 실험장"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.5", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1200
+window/size/viewport_height=800
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+window/handheld/orientation=0
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/canvas_textures/default_texture_filter=0
+textures/vram_compression/import_etc2_astc=true
+
+[gui]
+
+theme/custom_font="res://font.ttf"
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=true

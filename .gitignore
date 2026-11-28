@@ -1,0 +1,7 @@
+godot-cpp/
+*.os
+*.o
+*.obj
+.sconsign*.dblite
+project/.godot/
+project/tests/dbg*.gd
