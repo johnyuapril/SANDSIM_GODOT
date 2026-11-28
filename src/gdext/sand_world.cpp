@@ -169,6 +169,32 @@ int SandWorld::get_width() const { return world ? world->W : grid_width * res; }
 int SandWorld::get_height() const { return world ? world->H : grid_height * res; }
 bool SandWorld::is_burning(int x, int y) const { return in_bounds(x, y) && world->burn[y * world->W + x] > 0; }
 
+// 불 격자: 영역 r을 g칸 네모로 나눠, 타는 칸이나 불 칸(fire_id)이 있는 네모마다 [네모x, 네모y, 타는 칸 수, 불 칸 수]를 돌려준다.
+// 게임 쪽에서 불꽃 그림을 얹을 자리를 찾는 데 쓴다 (칸마다 get_cell을 부르면 너무 느림)
+PackedInt32Array SandWorld::fire_grid(Rect2i r, int g, int fire_id) const {
+	PackedInt32Array out;
+	if (!world || g < 1) return out;
+	const int W = world->W, H = world->H;
+	int x0 = r.position.x < 0 ? 0 : r.position.x, y0 = r.position.y < 0 ? 0 : r.position.y;
+	int x1 = r.position.x + r.size.x; if (x1 > W) x1 = W;
+	int y1 = r.position.y + r.size.y; if (y1 > H) y1 = H;
+	x0 -= x0 % g; y0 -= y0 % g;
+	for (int by = y0; by < y1; by += g) {
+		for (int bx = x0; bx < x1; bx += g) {
+			int nb = 0, nf = 0;
+			for (int y = by; y < by + g && y < H; y++) {
+				const int row = y * W;
+				for (int x = bx; x < bx + g && x < W; x++) {
+					if (world->burn[row + x] > 0) nb++;
+					else if (world->mat[row + x] == fire_id) nf++;
+				}
+			}
+			if (nb + nf > 0) { out.push_back(bx / g); out.push_back(by / g); out.push_back(nb); out.push_back(nf); }
+		}
+	}
+	return out;
+}
+
 PackedByteArray SandWorld::get_material_bytes() const {
 	PackedByteArray b; if (!world) return b;
 	b.resize(world->S); memcpy(b.ptrw(), world->mat, world->S);
@@ -339,6 +365,7 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_width"), &SandWorld::get_width);
 	ClassDB::bind_method(D_METHOD("get_height"), &SandWorld::get_height);
 	ClassDB::bind_method(D_METHOD("is_burning", "x", "y"), &SandWorld::is_burning);
+	ClassDB::bind_method(D_METHOD("fire_grid", "rect", "grid", "fire_id"), &SandWorld::fire_grid);
 	ClassDB::bind_method(D_METHOD("get_texture"), &SandWorld::get_texture);
 	ClassDB::bind_method(D_METHOD("render_image"), &SandWorld::render_image);
 	ClassDB::bind_method(D_METHOD("get_material_bytes"), &SandWorld::get_material_bytes);

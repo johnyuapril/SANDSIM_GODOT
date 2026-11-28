@@ -31,7 +31,7 @@ class Shot:
 var game
 var T: Terrain
 var list: Array[Shot] = []
-var sparks: Array = []      # [pos, vel, life, color, size]
+var sparks: Array = []      # [pos, vel, life, color, size, gravity]
 var flames := 0
 
 func setup(g) -> void:
@@ -53,9 +53,14 @@ func enemy_bullet(pos: Vector2, vel: Vector2) -> void:
 	game.sfx.play("eshot", -8.0 - clampf(d / 300.0, 0.0, 1.0) * 16.0, 1.0, 25)
 	spark_burst(pos, vel.normalized(), 3, Color(1, 0.4, 0.3))
 
-func spark(pos: Vector2, vel: Vector2, life: int, color: Color, size := 0.8) -> void:
+func spark(pos: Vector2, vel: Vector2, life: int, color: Color, size := 0.8, grav := 0.08) -> void:
 	if sparks.size() > 900: return
-	sparks.append([pos, vel, life, color, size])
+	sparks.append([pos, vel, life, color, size, grav])
+
+# 불티: 천천히 떠올라 흔들리다 꺼지는 작은 점
+func ember(pos: Vector2) -> void:
+	var col := Color(1, 0.75, 0.25) if randf() < 0.5 else Color(1, 0.45, 0.12)
+	spark(pos, Vector2(randf_range(-0.15, 0.15), randf_range(-0.6, -0.3)), randi_range(30, 70), col, 0.5, -0.012)
 
 func spark_burst(pos: Vector2, dir: Vector2, n: int, color: Color, speed := 1.5) -> void:
 	for i in n:
@@ -73,7 +78,8 @@ func step() -> void:
 	var ks: Array = []
 	for sp in sparks:
 		sp[0] += sp[1]
-		sp[1].y += 0.08
+		sp[1].y += sp[5]
+		if sp[5] < 0: sp[1].x += randf_range(-0.05, 0.05)
 		sp[1] *= 0.94
 		sp[2] -= 1
 		if sp[2] > 0: ks.append(sp)

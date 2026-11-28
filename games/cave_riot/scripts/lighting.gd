@@ -158,12 +158,56 @@ float gassy(vec3 c) {
 	}
 	return g;
 }
+// ---- 불꽃: 시뮬레이션의 불 칸·타는 칸을 매 프레임 읽어 도트 불꽃을 만든다 ----
+// 불 칸과 타는 칸은 엔진이 주황빛으로 그린다. 용암(색 비율이 일정)은 뺀다
+float lavaish(vec3 c) {
+	float gr = c.g / max(c.r, 0.01); float br = c.b / max(c.r, 0.01);
+	return step(0.34, gr) * step(gr, 0.45) * step(0.075, br) * step(br, 0.12);
+}
+float flame_src(vec3 c) {
+	float hot = step(0.7, c.r) * step(c.b, 0.42) * step(0.22, c.g) * step(c.g, 0.97);
+	return hot * (1.0 - lavaish(c));
+}
+// 불 세기 0~1 (도트 격자 위치 q, 화면 그림 좌표 quv)
+float flame_heat(sampler2D tex, vec2 q, vec2 quv, vec2 px, float t) {
+	float heat = 0.0;
+	for (int k = 0; k <= 11; k++) {
+		float h = float(k);
+		float sway = (vnoise(vec2(q.x * 0.25, q.y * 0.18 + t * 1.6)) - 0.5) * h * 0.45;
+		vec2 b = quv + vec2(sway * px.x, h * px.y);
+		float s = flame_src(texture(tex, b).rgb) * 0.5
+			+ flame_src(texture(tex, b - vec2(px.x, 0.0)).rgb) * 0.25
+			+ flame_src(texture(tex, b + vec2(px.x, 0.0)).rgb) * 0.25;
+		heat = max(heat, s * (1.0 - h / 12.5));
+	}
+	return heat;
+}
+// 혀 모양 끝: 위로 흘러가는 노이즈로 깎는다. 단계 색(제한 팔레트)으로 돌려준다. a=0이면 불 없음
+vec4 flame_color(vec2 q, float heat, float t) {
+	if (heat <= 0.0) return vec4(0.0);
+	float n = vnoise(vec2(q.x * 0.42, q.y * 0.30 + t * 5.0)) * 0.65 + vnoise(vec2(q.x * 1.1, q.y * 0.8 + t * 9.0)) * 0.35;
+	float f = heat * 1.35 - (1.0 - n) * 0.62;
+	if (f < 0.10) return vec4(0.0);
+	vec3 col = vec3(0.62, 0.13, 0.05);                 // 가장자리: 검붉은
+	if (f > 0.26) col = vec3(0.93, 0.33, 0.07);        // 주황
+	if (f > 0.46) col = vec3(1.0, 0.66, 0.16);         // 노랑
+	if (f > 0.68) col = vec3(1.0, 0.93, 0.62);         // 속: 흰빛 노랑
+	return vec4(col, 1.0);
+}
+
 void fragment() {
 	vec2 px = TEXTURE_PIXEL_SIZE;
 	vec3 c = texture(TEXTURE, UV).rgb;
 	vec2 cell = view_pos + UV * view_size;
+	// 도트 격자(한 칸에 2점)에 맞춘 위치와 끊어지는 시간(초당 12번) → 픽셀아트처럼
+	vec2 q = (floor(cell * 2.0) + 0.5) / 2.0;
+	vec2 quv = (q - view_pos) / view_size;
+	float tq = floor(TIME * 12.0) / 12.0;
+	vec4 flame = flame_color(q, flame_heat(TEXTURE, q, quv, px, tq), tq);
 	float is_gas = gassy(c);
-	if (airy(c) > 0.5 || is_gas > 0.5) {
+	// 불 칸·타는 칸은 빈 곳처럼 깔고 그 위에 불꽃을 그린다. 용암은 그대로
+	float firecell = flame_src(c);
+	if (airy(c) > 0.5 || is_gas > 0.5 || firecell > 0.5) {
 		// 빈 곳: 아주 어두운 뒷벽 무늬 + 기체는 둘레로 흐린 안개처럼
 		// 뒷배경 그림: 천천히 따라오는 먼 동굴 벽 (좌우는 거울처럼 이어 붙임)
 		float bu = cell.x * 0.45 / 418.0;
@@ -180,24 +224,10 @@ void fragment() {
 		float dens = fw / 49.0;
 		vec3 gc = fw > 0.0 ? fog / fw : bg;
 		float wisp = 0.7 + 0.6 * vnoise(cell / 5.0 + vec2(TIME * 0.3, -TIME * 0.2));
+		gc = mix(gc, vec3(0.30, 0.28, 0.30), 0.45);   // 연기·그을음은 잿빛 뭉게구름처럼
 		vec3 outc = mix(bg, gc * 0.8, clamp(dens * 0.85 * wisp, 0.0, 0.8));
-		// 불꽃: 아래쪽에 타는 칸이 있으면 위로 일렁이는 불길을 그린다 (그림만, 물리는 그대로)
-		float fl = 0.0;
-		for (int k = 1; k <= 12; k++) {
-			float h = float(k);
-			float sway = (vnoise(vec2(cell.x * 0.35, cell.y * 0.25 + TIME * 3.0)) - 0.5) * h * 0.35;
-			vec3 s = texture(TEXTURE, UV + vec2(sway * px.x, h * px.y)).rgb;
-			float hs = step(0.7, s.r) * step(s.b, 0.42) * step(0.25, s.g);
-			fl = max(fl, hs * (1.0 - h / 13.0));
-		}
-		if (fl > 0.0) {
-			float tongue = vnoise(vec2(cell.x * 0.6, cell.y * 0.5 + TIME * 6.0)) * 0.6 + vnoise(vec2(cell.x * 1.7, cell.y * 1.2 + TIME * 9.0)) * 0.4;
-			float f = clamp(fl * 1.5 - (1.0 - tongue) * 0.9, 0.0, 1.0);
-			vec3 fc = mix(vec3(0.75, 0.12, 0.02), vec3(1.0, 0.55, 0.1), smoothstep(0.1, 0.5, f));
-			fc = mix(fc, vec3(1.0, 0.92, 0.55), smoothstep(0.55, 0.9, f));
-			outc = mix(outc, fc, smoothstep(0.05, 0.25, f));
-		}
-		COLOR = vec4(outc, 1.0);
+		if (firecell > 0.5 && flame.a < 0.5) flame = vec4(0.55, 0.12, 0.04, 1.0);   // 타는 칸은 최소한 숯불빛
+		COLOR = vec4(mix(outc, flame.rgb, flame.a), 1.0);
 	} else {
 		float hot = step(0.7, c.r) * step(c.b, 0.42) * step(0.25, c.g) * step(c.g, 0.97);
 		vec3 acc = c; float w = 1.0;
@@ -242,6 +272,7 @@ void fragment() {
 		float sd = max(airy(texture(TEXTURE, UV - vec2(px.x, 0.0)).rgb), airy(texture(TEXTURE, UV + vec2(px.x, 0.0)).rgb));
 		base *= 1.0 + up1 * 0.28 + up2 * 0.1;
 		base *= 1.0 - dn1 * 0.3 - sd * 0.1;
+		// 불 칸 자체는 그리지 않는다 (게임이 불꽃 그림을 얹음). 용암은 그대로
 		COLOR = vec4(mix(base, c, hot), 1.0);
 	}
 }
@@ -446,6 +477,20 @@ func update_view(view: Rect2i) -> void:
 		if f[3] > 0: keep.append(f)
 	flashes = keep
 	add.call(stage_exit_center(), 55.0, 0.9, Color(0.4, 0.95, 1.0))
+	# 타는 불꽃: 20칸 네모마다 하나로 모아 주황빛 (일렁임)
+	var groups := {}
+	for fs in game.flame_spots:
+		var key := Vector2i(int(fs[0].x) / 20, int(fs[0].y) / 20)
+		var gg: Array = groups.get(key, [Vector2.ZERO, 0.0])
+		gg[0] += fs[0] * (1.0 + fs[1]); gg[1] += 1.0 + fs[1]
+		groups[key] = gg
+	var gl := groups.values()
+	gl.sort_custom(func(a, b): return a[1] > b[1])
+	var t_now := Time.get_ticks_msec() * 0.001
+	for i in mini(gl.size(), 12):
+		var c: Vector2 = gl[i][0] / gl[i][1] + Vector2(0, -5)
+		var flick := 0.85 + 0.15 * sin(t_now * 13.0 + c.x * 0.7) * sin(t_now * 7.3 + c.y)
+		add.call(c, minf(26.0 + gl[i][1] * 2.5, 70.0), 1.1 * flick, Color(1, 0.5, 0.16))
 	# 불꽃 무리는 무게중심 하나로
 	var fsum := Vector2.ZERO; var fn := 0
 	for s in game.shots.list:

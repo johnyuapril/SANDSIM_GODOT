@@ -105,6 +105,7 @@ public:
 	int get_width() const;
 	int get_height() const;
 	bool is_burning(int x, int y) const;
+	PackedInt32Array fire_grid(Rect2i r, int g, int fire_id) const;
 
 	// 그리기용 자료
 	Ref<ImageTexture> get_texture() const { return texture; }

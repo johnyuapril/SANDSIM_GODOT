@@ -156,6 +156,7 @@ func _game_step(dt: float) -> void:
 	player.control(key("left", KEY_A), key("right", KEY_D), key("up", KEY_W), key("down", KEY_S), jump_pressed, jump_down)
 	player.physics()
 	_env_damage(player, 0.6)
+	_embers()
 	if player.alive and player.on_ground:
 		var f := player.feet()
 		if sim.body_id_at(int(f.x), int(f.y) + 1) != 0:
@@ -288,6 +289,16 @@ func _gore(c: Vector2, n: int) -> void:
 	shots.spark_burst(c, Vector2.UP, 10, Color(0.7, 0.05, 0.08), 2.5)
 
 # 불·용암·산에 닿으면 다치고 불이 옮겨 붙는다. 불붙은 몸은 주변에 불을 퍼뜨린다
+# 화면 안의 칸을 몇 개 골라 불이면 불티를 띄운다
+func _embers() -> void:
+	var v: Rect2i = sim.view_rect
+	var fire_id: int = T.FIRE
+	for i in 160:
+		var x := randi_range(v.position.x, v.end.x - 1)
+		var y := randi_range(v.position.y, v.end.y - 1)
+		if sim.get_cell(x, y) == fire_id and randf() < 0.5:
+			shots.ember(Vector2(x + randf(), y))
+
 func _env_damage(m: Mover, mult: float) -> void:
 	if not m.alive: return
 	var hz := m.hazard
@@ -362,6 +373,7 @@ func _arena_waves() -> void:
 # ---- 그리기 ----
 func _draw_actors() -> void:
 	var cv := actors
+	_find_flames()
 	# 출구
 	var ex: Rect2 = stage.exit_rect
 	var es := TEX_EXIT.get_size() * DOT
@@ -392,6 +404,8 @@ const TEX_MOTH: Texture2D = preload("res://art/moth.png")        # 20x16 칸 4�
 const TEX_GUNNER := [preload("res://art/gunner_mask.png"), preload("res://art/gunner_beard.png")]  # 31x27 칸: 걷기4 겨눔 쏨
 const TEX_ITEMS: Texture2D = preload("res://art/items.png")      # 16x16 칸: 구급상자 수류탄 접착폭탄
 const TEX_EXIT: Texture2D = preload("res://art/exit.png")
+const FIRE_GRID := 4
+var flame_spots: Array = []   # 이번 프레임 불꽃 자리 [발 위치, 크기 0~2] (빛 계산용)
 var run_phase := 0.0
 
 func _mod(m: Mover) -> Color:
@@ -414,6 +428,24 @@ func _player_frame(p: Player) -> int:
 		run_phase += absf(p.vx) * 0.16
 		return 2 + int(run_phase) % 6
 	return (frame / 40) % 2
+
+# 불 자리 모으기: 엔진이 4칸 네모마다 타는 칸 수를 알려 준다. 불꽃 모양은 셰이더가 그리고, 여기선 빛 자리만 정한다
+func _find_flames() -> void:
+	var g := FIRE_GRID
+	var cells: PackedInt32Array = sim.fire_grid(sim.view_rect, g, T.FIRE)
+	flame_spots.clear()
+	var have := {}
+	for i in range(0, cells.size(), 4):
+		have[Vector2i(cells[i], cells[i + 1])] = cells[i + 2]
+	for i in range(0, cells.size(), 4):
+		var bx := cells[i]; var by := cells[i + 1]; var nb := cells[i + 2]; var nf := cells[i + 3]
+		var above: int = have.get(Vector2i(bx, by - 1), 0)
+		if above > 0: continue          # 타는 무리의 윗면에만 얹는다
+		var n := nb + nf / 2
+		if nb == 0 and nf < 6: continue  # 흩날리는 불 알갱이는 불티로만
+		var si := 2 if n >= 9 else (1 if n >= 4 else 0)
+		var foot := Vector2(bx * g + g * 0.5, by * g + g)
+		flame_spots.append([foot, si])
 
 func _draw_player(cv: Node2D) -> void:
 	var p := player
