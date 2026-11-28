@@ -4,6 +4,9 @@
 #include "json_mini.hpp"
 #include <algorithm>
 #include <cmath>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 #include <cstring>
 #include <unordered_map>
 
@@ -24,6 +27,7 @@ namespace sandsim {
 #define crackOf M.crackOf
 #define needsO2 M.needsO2
 #define durOf M.durOf
+#define fireTOf M.fireTOf
 #define looseOf M.looseOf
 #define heatToOf M.heatToOf
 #define heatPOf M.heatPOf
@@ -106,7 +110,7 @@ void World::setCell(int x, int y, int m, int c) {
 	if (!crackCarve && crackOf[mat[i]] && m != mat[i] && cracks.size() < 2000) { cracks.push_back(i); cracks.push_back(mat[i]); }
 	if (o3 != n3) tileDirty[(y >> 6) * TW + (x >> 6)] = 1;
 	stainA[i] = 0; fallN[i] = 0; creep[i] = 0;
-	rowVer[y]++; mat[i] = (uint8_t)m; burn[i] = 0; elec[i] = 0; vel[i] = 0; dir[i] = 0; hv[i] = 0; shade[i] = (uint8_t)trunc32(rnd() * 255);
+	rowVer[y]++; mat[i] = (uint8_t)m; burn[i] = 0; fireT[i] = 0; elec[i] = 0; vel[i] = 0; dir[i] = 0; hv[i] = 0; shade[i] = (uint8_t)trunc32(rnd() * 255);
 	if (lifeMax[m]) {
 		if (lifeK[m] != 1) { int v = std::min(65535, trunc32(rint(lifeMin[m], lifeMax[m]) * (double)lifeK[m])); life[i] = (uint16_t)(v ? v : 1); }
 		else life[i] = (uint16_t)rint(lifeMin[m], lifeMax[m]);
@@ -118,7 +122,7 @@ void World::setCell(int x, int y, int m, int c) {
 
 void World::swapc(int i, int j, int xi, int yi, int xj, int yj) {
 	rowVer[yi]++; rowVer[yj]++;
-	std::swap(mat[i], mat[j]); std::swap(life[i], life[j]); std::swap(conc[i], conc[j]); std::swap(burn[i], burn[j]);
+	std::swap(mat[i], mat[j]); std::swap(life[i], life[j]); std::swap(conc[i], conc[j]); std::swap(burn[i], burn[j]); std::swap(fireT[i], fireT[j]);
 	std::swap(elec[i], elec[j]); std::swap(shade[i], shade[j]); std::swap(vel[i], vel[j]); std::swap(dir[i], dir[j]);
 	std::swap(hv[i], hv[j]); std::swap(fallN[i], fallN[j]); std::swap(creep[i], creep[j]);
 	stamp[i] = (uint8_t)curStamp; stamp[j] = (uint8_t)curStamp;
@@ -135,7 +139,7 @@ bool World::ignite(int x, int y) {
 		for (int d : ds) { const int jj = i + d; if (jj >= 0 && jj < S && o2kind(*this, mat[jj])) { o2 = true; break; } }
 		if (!o2) return false;
 	}
-	if (igniteOf[m] > 0 && burn[i] == 0 && conc[i] >= ignCOf[m]) { burn[i] = (uint16_t)rint(burnMin[m], burnMax[m]); wake(x, y); if (recordEvents) ev("불붙음: " + nm(m)); return true; }
+	if (igniteOf[m] > 0 && burn[i] == 0 && conc[i] >= ignCOf[m]) { burn[i] = (uint16_t)rint(burnMin[m], burnMax[m]); fireT[i] = fireTOf[m]; wake(x, y); if (recordEvents) ev("불붙음: " + nm(m)); return true; }
 	return false;
 }
 
@@ -374,13 +378,22 @@ void World::stepCell(int x, int y) {
 	// 3) 타는 중
 	if (burn[i] > 0) {
 		wake(x, y);
-		if (needsO2[m] && (frame + i) % 4 == 0) {
+		if (ALT_FIRE) {   // v39 산소: 바로 위 세 칸 중 빈 곳(공기·기체·불꽃)이 있으면 불 세기를 다시 채우고, 막혔으면 1씩 줄어 0이 되면 꺼짐
+			if (!fireT[i]) fireT[i] = fireTOf[m];
+			if (needsO2[m]) {
+				bool o2 = false;
+				if (y > 0) for (int dx = -1; dx <= 1; dx++) { const int xx = x + dx; if (xx < 0 || xx >= W) continue; if (o2kind(*this, mat[i - W + dx])) { o2 = true; break; } }
+				if (o2) fireT[i] = fireTOf[m]; else if (--fireT[i] == 0) { burn[i] = 0; ev("산소가 없어 꺼짐"); return; }
+			}
+		}
+		else if (needsO2[m] && (frame + i) % 4 == 0) {
 			bool o2 = false; const int ds[4] = { -1, 1, -W, W };
 			for (int d : ds) { const int jj = i + d; if (jj >= 0 && jj < S && o2kind(*this, mat[jj])) { o2 = true; break; } }
 			if (!o2 && rnd() < 0.35) { burn[i] = 0; ev("산소가 없어 꺼짐"); return; }
 		}
 		if (stainA[i] > 40 && stainM[i] == WATER_ID) { burn[i] = 0; ev("젖어서 꺼짐"); return; }
-		if (heatNeighbor(x, y, false) || heatNeighbor(x, y, false)) { burn[i] = 0; return; }
+		if (ALT_FIRE) { const double pt = fireT[i] / 100.0; if ((rnd() < pt && heatNeighbor(x, y, false)) || (rnd() < pt && heatNeighbor(x, y, false))) { burn[i] = 0; return; } }   // 불 세기만큼 옆으로 번짐
+		else if (heatNeighbor(x, y, false) || heatNeighbor(x, y, false)) { burn[i] = 0; return; }
 		if (k == 3 && rnd() < 0.6) {
 			const int R3 = 3 * RES, dx = trunc32(rnd() * (2 * R3 + 1)) - R3, dy = trunc32(rnd() * (2 * R3 + 1)) - R3, nx = x + dx, ny = y + dy, dd = std::max(std::abs(dx), std::abs(dy));
 			const int j = ny * W + nx;
@@ -448,7 +461,9 @@ void World::stepCell(int x, int y) {
 	}
 	if (k == 2) { liquidStep(i, x, y, m); return; }
 	if (k == 1 && y > 0) { const int a = mat[i - W]; if (kindOf[a] == 2 && densOf[a] > densOf[m]) { if (rnd() < 0.35) swapc(i, i - W, x, y, x, y - 1); else wake(x, y); return; } }
-	const bool pocket = k == 1 && y + 2 < H && kindOf[mat[i + W]] == 2 && liqPocket(i + W, x);
+	const bool pocket = k == 1 && y + 2 < H && kindOf[mat[i + W]] == 2 && (liqPocket(i + W, x) || !underSurface(i + W));
+	// 수면 위 더미 속 물 위에 얹힌 가루: 물을 위로 밀어 올리지 않고, 같은 줄 더미 바깥으로 빼낸다. 그 뒤 가루가 그 자리로 내려앉음
+	if (pocket && usExit >= 0 && densOf[m] > densOf[mat[i + W]] && rnd() < 0.2) { const int ex = usExit % W, ey = usExit / W; swapc(i + W, usExit, x, y + 1, ex, ey); swapc(i, i + W, x, y, x, y + 1); return; }
 	if (!pocket && y + 1 < H && canFallInto(m, mat[i + W])) {
 		if (stickOf[m] > 0 && vel[i] == 0 && ((y > 0 && kindOf[mat[i - W]] == 3) || (x > 0 && kindOf[mat[i - 1]] == 3) || (x + 1 < W && kindOf[mat[i + 1]] == 3)) && rnd() < stickOf[m]) return;
 		double v = vel[i];
@@ -470,6 +485,7 @@ void World::stepCell(int x, int y) {
 		}
 		return;
 	}
+	if (k == 1 && !pocket && y + 1 < H && kindOf[mat[i + W]] == 2 && densOf[m] > densOf[mat[i + W]]) wake(x, y);   // 물 위 가루는 확률로 못 가라앉았을 뿐 → 다음에 다시
 	const double vHit = vel[i]; vel[i] = 0;
 	const int below = y + 1 < H ? mat[i + W] : -1; const bool belowFalling = below >= 0 && kindOf[below] == 2 && vel[i + W] > 0;
 	if (k == 2 && vHit >= 0.25 * gravOf[m] && belowFalling && (int)particles.size() < 6000 * RES * RES) {
@@ -494,7 +510,7 @@ void World::stepCell(int x, int y) {
 			const int dx = t == 0 ? s0 : -s0, nx = x + dx;
 			if (nx < 0 || nx >= W) continue;
 			const int jj = i + W + dx;
-			if (canFallInto(m, mat[jj]) && kindOf[mat[i + dx]] != 3 && !(k == 1 && kindOf[mat[jj]] == 2 && liqPocket(jj, nx))) { swapc(i, jj, x, y, nx, y + 1); if (k == 2) { hv[jj] = (float)dx; dir[jj] = 0; } return; }
+			if (canFallInto(m, mat[jj]) && kindOf[mat[i + dx]] != 3 && !(k == 1 && kindOf[mat[jj]] == 2 && (liqPocket(jj, nx) || !underSurface(jj)))) { swapc(i, jj, x, y, nx, y + 1); if (k == 2) { hv[jj] = (float)dx; dir[jj] = 0; } return; }
 		}
 	} else if (k == 1 && y + 1 < H && ((x > 0 && canFallInto(m, mat[i + W - 1])) || (x + 1 < W && canFallInto(m, mat[i + W + 1])))) wake(x, y);
 	if (k == 2 && dir[i] < 4) { dir[i]++; wake(x, y); }
@@ -906,12 +922,24 @@ void World::altLiquid(int i, int x, int y, int m) {
 	if (dir[ci] < 5) { dir[ci]++; wake(cx, cy); }
 }
 
+// 이 칸의 줄이 수면 아래인가: 같은 줄을 좌우로 가루·액체를 지나 훑어, 어느 쪽이든 빈 칸이 나오면 수면 위(물 밖 더미)다
+bool World::underSurface(int j) {
+	const int y0 = j / W, x0 = j - y0 * W, L = 64 * RES; usExit = -1;
+	for (int s = -1; s <= 1; s += 2) for (int d = 1, x = x0 + s; d <= L && x >= 0 && x < W; d++, x += s) {
+		const int c = y0 * W + x, k = kindOf[mat[c]]; if (k == 1 || k == 2) continue;
+		if ((k == 0 || k == 4) && !(y0 + 1 < H && kindOf[mat[c + W]] == 2)) { usExit = c; return false; }
+		break;
+	}
+	return true;
+}
+
 void World::liquidStep(int i, int x, int y, int m) {
 	if (stickOf[m] > 0) { slimeStep(i, x, y, m); return; }
 	if (ALT_LIQ) { altLiquid(i, x, y, m); return; }
 	if (y > 0 && y + 2 < H && (kindOf[mat[i - W]] == 1 || kindOf[mat[i + W]] == 1) && mat[i - W] != m && mat[i + W] != m && !((x > 0 && mat[i - 1] == m) && (x + 1 < W && mat[i + 1] == m)) && rnd() < 0.5) {
 		int up = 0;
 		for (int yy = y - 1, d = 0; yy >= 0 && d < 60 * RES; yy--, d++) { const int t = mat[yy * W + x]; const int kt = kindOf[t]; if (kt == 1) continue; up = kt == 2 ? 1 : (kt == 0 || kt == 4) ? -1 : 0; break; }
+		up = underSurface(i) ? 1 : -1;   // v39: '이 줄이 수면 아래인가'로 정함(아래면 위 가루와 자리를 바꿔 떠오르고, 수면 위 더미 속이면 스며 내려감)
 		if (up > 0 && kindOf[mat[i - W]] == 1 && densOf[mat[i - W]] > densOf[m]) { swapc(i, i - W, x, y, x, y - 1); return; }
 		if (up < 0 && kindOf[mat[i + W]] == 1) {
 			const int s0 = rnd() < 0.5 ? -1 : 1;
@@ -1026,11 +1054,25 @@ void World::explode(int cx, int cy, int r, double p, const std::string &by, bool
 	if (hookExplode) hookExplode(cx, cy, r, p);
 	const int r2 = r * r;
 	int bonus = 0;
+	// 광선식 구멍(v39): 사방으로 광선을 쏘고, 광선의 힘이 단단한 칸을 지날 때마다 그 단단함만큼 깎인다(무른 흙은 깊게, 바위 뒤는 얕게)
+	std::vector<uint8_t> rayM; const int RD = 2 * r + 1; const bool ray = RAY_EXPL && r >= 2;
+	if (ray) {
+		rayM.assign(RD * RD, 0); const int nR = (int)std::ceil(2 * M_PI * r * 1.5);
+		for (int q = 0; q < nR; q++) {
+			const double a = (q + rnd() * 0.6) / nR * 2 * M_PI, ca = std::cos(a), sa = std::sin(a); double E = r * (0.85 + rnd() * 0.35) * 1.3;
+			for (double t = 0; t <= r && E > 0; t += 0.5) {
+				const int x = (int)jsround(cx + ca * t), y = (int)jsround(cy + sa * t); if (x < 0 || y < 0 || x >= W || y >= H) break; const int m = mat[y * W + x];
+				if (kindOf[m] == 3) { if (durOf[m] > p) break; E -= 0.5 * (1 + 2.5 * durOf[m] / std::max(1.0, p)); } else E -= 0.5;
+				if (E < 0) break; rayM[(y - cy + r) * RD + x - cx + r] = 1;
+			}
+		}
+	}
 	for (int y = cy - r; y <= cy + r; y++) for (int x = cx - r; x <= cx + r; x++) {
 		if (x < 0 || y < 0 || x >= W || y >= H) continue;
 		const int dd = (x - cx) * (x - cx) + (y - cy) * (y - cy);
 		if (dd > r2) continue;
 		const int i = y * W + x, m = mat[i], k = kindOf[m]; const double f = std::sqrt((double)dd) / r;
+		if (ray && k == 3 && !rayM[(y - cy + r) * RD + x - cx + r]) continue;   // 광선이 닿지 못한 단단한 칸은 그대로
 		if (absorb && explR[m] && f < 0.7) { bonus++; setCell(x, y, AIR); continue; }
 		if (fire && igniteOf[m] > 0 && burn[i] == 0) { ignite(x, y); continue; }
 		if (k == 3) {
@@ -1061,8 +1103,49 @@ void World::explode(int cx, int cy, int r, double p, const std::string &by, bool
 			}
 		}
 	}
+	if (ray) {   // 그을음 고리: 구멍 둘레의 남은 단단한 칸이 가장자리로 갈수록 옅게 검어짐
+		const int R2 = (int)jsround(r * 1.35);
+		for (int y = cy - R2; y <= cy + R2; y++) for (int x = cx - R2; x <= cx + R2; x++) {
+			if (x < 0 || y < 0 || x >= W || y >= H) continue;
+			const double d = std::hypot((double)(x - cx), (double)(y - cy)); if (d > R2 || d < r * 0.5) continue; const int i = y * W + x; if (kindOf[mat[i]] != 3 || burn[i]) continue;
+			const double f = std::min(1.0, std::max(0.0, 1 - (d - r * 0.75) / (R2 - r * 0.75))), add = (90 + rnd() * 60) * f; if (add < 8) continue;
+			stainA[i] = (uint8_t)trunc32(std::min(220.0, (stainM[i] == FIRE ? stainA[i] : 0) + add)); stainM[i] = (uint8_t)FIRE;
+		}
+	}
+	if (BOLTS && r >= 6 * RES) {   // 큰 폭발은 금을 낸다: 구멍 가장자리에서 바깥으로 가지 치며 달려가는 금
+		const int nC = 2 + (r >= 12 * RES ? 2 : 0) + (rnd() < 0.5 ? 1 : 0);
+		for (int q = 0; q < nC; q++) { const double a = rnd() * M_PI * 2; spawnBolt(cx + std::cos(a) * r * 0.9, cy + std::sin(a) * r * 0.9, a, r * (1 + p * 0.12), 1, 2, std::max(3.0, p)); }
+	}
 	markRect(cx - 3 * r - 9, cy - 3 * r - 9, cx + 3 * r + 9, cy + 3 * r + 9);
 	if (bonus > 0) explode(cx, cy, std::min(16 * RES, (int)jsround(r + std::sqrt((double)bonus))), p + 1, !by.empty() ? by + "(합쳐짐)" : "합쳐진 폭발", false, fire);
+}
+
+// ---- 달려가는 줄기(v39: 전기·금) ----
+// 가던 방향을 조금씩 틀며 지나갈 수 있는 칸으로 나아가고, 힘이 다하면 멈춘다. 가끔 둘로 갈라진다
+//  k=0 전기: 전기가 통하는 물질만 지나가며 감전시킨다. k=1 금: 단단한 칸(단단함 ≤ dur)을 지나가며 갈라 놓는다
+void World::spawnBolt(double x, double y, double a, double E, int k, int splits, double dur) {
+	if (bolts.size() < 400) bolts.push_back({ (int)jsround(x), (int)jsround(y), a, E, k, splits, dur, k == 0 ? 8 * RES : 3 * RES });
+}
+void World::stepBolts() {
+	static const double DA[9] = { 0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3 };
+	for (int n = (int)bolts.size() - 1; n >= 0; n--) {
+		for (int mv = 0; mv < bolts[n].spd && bolts[n].E > 0; mv++) {
+			Bolt &b = bolts[n]; bool ok = false;
+			b.a += (rnd() - 0.5) * 0.45; const int sg = rnd() < 0.5 ? 1 : -1;
+			for (double da : DA) {
+				const double a = b.a + da * sg; const int nx = (int)jsround(b.x + std::cos(a) * 1.2), ny = (int)jsround(b.y + std::sin(a) * 1.2);
+				if (nx < 0 || ny < 0 || nx >= W || ny >= H || (nx == b.x && ny == b.y)) continue; const int j = ny * W + nx, m = mat[j];
+				if (b.k == 0 ? !conductOf[m] : (kindOf[m] != 3 || durOf[m] > b.dur)) continue;
+				b.x = nx; b.y = ny; b.a = b.a * 0.5 + a * 0.5; ok = true;
+				if (b.k == 0) { elec[j] = (uint8_t)std::max((int)elec[j], 24 * RES); wake(nx, ny); b.E -= 1; if (boltFx.size() < 40000) { boltFx.push_back(j); boltFx.push_back(10); } }
+				else { b.E -= 1 + durOf[m] * 0.4; setCell(nx, ny, crackOf[m] && looseOf[m] > 0 && rnd() < 0.4 ? looseOf[m] : AIR); if (crackFx.size() < 30000) { crackFx.push_back(j); crackFx.push_back(40); } }
+				break;
+			}
+			if (!ok) { b.E = 0; break; }
+			if (b.sp > 0 && rnd() < (b.k == 0 ? 0.05 : 0.04)) { b.sp--; const double e = b.E * 0.5; b.E -= e; const Bolt nb{ b.x, b.y, b.a + (rnd() < 0.5 ? -0.9 : 0.9), e, b.k, b.sp, b.dur, b.spd }; bolts.push_back(nb); }
+		}
+		if (bolts[n].E <= 0) bolts.erase(bolts.begin() + n);
+	}
 }
 
 // ---- 튕김(반동) ----
@@ -1245,6 +1328,7 @@ void World::step() {
 		}
 	}
 	int ne = 0;
+	if (!bolts.empty()) stepBolts();
 	while (!explQueue.empty() && ne < 40) { const ExplReq e = explQueue.front(); explQueue.erase(explQueue.begin()); explode(e.x, e.y, (int)std::max(e.r, 1.0), jsround(e.p * 10) / 10, e.by); ne++; }
 	updateParticles();
 	lastActiveCells = cells; lastActiveChunks = chunks;
@@ -1289,6 +1373,11 @@ int World::zap(int cx, int cy, int maxCells) {
 		}
 		ev("전기 불꽃 (통하는 물질 없음)"); return 0;
 	}
+	if (BOLTS) {   // 가지 치는 전기(v39): 통하는 물질 속을 번개 줄기가 달려가며 갈라진다. 지나간 칸만 감전
+		const int sx = start % W, sy = start / W, nB = 3 + trunc32(rnd() * 2); const double E = std::min((double)maxCells, 1400.0 * RES) / nB;
+		for (int q = 0; q < nB; q++) spawnBolt(sx, sy, rnd() * M_PI * 2, E, 0, 4, 0);
+		elec[start] = (uint8_t)(30 * RES); wake(sx, sy); ev("전기 줄기", nB); return (int)jsround(E * nB);
+	}
 	std::vector<uint8_t> seen(S, 0); std::vector<int> queue{ start }; seen[start] = 1;
 	int n = 0; size_t qi = 0;
 	while (qi < queue.size() && n < maxCells) {
@@ -1324,8 +1413,8 @@ void World::render(uint8_t *data) {
 }
 void World::clear() {
 	broken.clear(); std::fill(tileDirty.begin(), tileDirty.end(), 1);
-	for (int i = 0; i < S; i++) { mat[i] = (uint8_t)AIR; life[i] = 0; burn[i] = 0; elec[i] = 0; }
-	particles.clear(); explQueue.clear(); markRect(0, 0, W - 1, H - 1);
+	for (int i = 0; i < S; i++) { mat[i] = (uint8_t)AIR; life[i] = 0; burn[i] = 0; elec[i] = 0; fireT[i] = 0; }
+	bolts.clear(); particles.clear(); explQueue.clear(); markRect(0, 0, W - 1, H - 1);
 }
 bool World::shatterSmall(const std::vector<int> &comp) {
 	if ((int)comp.size() >= 24 * RES * RES) return false;

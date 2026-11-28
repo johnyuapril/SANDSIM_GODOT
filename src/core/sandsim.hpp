@@ -31,7 +31,7 @@ struct MatTable {
 	std::vector<std::array<int, 3>> color;
 	uint8_t kindOf[MAXM]; float densOf[MAXM]; uint8_t flowOf[MAXM]; float gravOf[MAXM], flowSpdOf[MAXM], dampOf[MAXM], spreadOf[MAXM];
 	float cohOf[MAXM], tensOf[MAXM], viscOf[MAXM], stickOf[MAXM], gripOf[MAXM], slideOf[MAXM], crackOf[MAXM];
-	uint8_t needsO2[MAXM], durOf[MAXM], conductOf[MAXM], hotOf[MAXM];
+	uint8_t needsO2[MAXM], durOf[MAXM], conductOf[MAXM], hotOf[MAXM], fireTOf[MAXM];
 	int16_t looseOf[MAXM], heatToOf[MAXM], coolToOf[MAXM], burnToOf[MAXM], expireToOf[MAXM];
 	float heatPOf[MAXM], quenchOf[MAXM], igniteOf[MAXM], smokeOf[MAXM], expirePOf[MAXM];
 	uint8_t ignCOf[MAXM], sweepOf[MAXM], explR[MAXM], explP[MAXM];
@@ -102,13 +102,14 @@ public:
 	uint32_t seed = 2463534242u;
 	int frame = 0;
 	int AIR, FIRE, SMOKE, SOOT, WATER_ID, LAVA_ID, STEAM, TOXGAS, FGAS, FGAS2;
-	uint8_t *mat; uint16_t *life, *burn; uint8_t *elec, *shade, *stamp, *conc, *stainM, *stainA, *fallN; int8_t *dir;
+	uint8_t *mat; uint16_t *life, *burn; uint8_t *elec, *shade, *stamp, *conc, *stainM, *stainA, *fallN, *fireT; int8_t *dir;   // fireT: 타는 칸의 불 세기(0~100)
 	float *vel, *hv, *creep;
 	std::vector<Particle> particles;
-	std::vector<int> broken, crackFx;
+	std::vector<int> broken, crackFx, boltFx;   // boltFx: 전기 줄기가 지나간 칸(칸, 남은 프레임) 쌍
 	std::vector<uint8_t> tileDirty; int TSZ = 64, TW;
 	std::map<std::string, int> events; bool recordEvents = false;
 	std::function<void(int, int, int, double)> hookExplode;
+	bool ALT_FIRE = true, RAY_EXPL = true, BOLTS = true;   // v39: 불 세기·산소, 광선식 폭발 구멍, 가지 치는 전기·금
 	bool ALT_LIQ = false, ALT_GAS = false, HALF_GAS = true, MERGE_GAS = true;
 	SootTune ST; SootTune SMK; FgasTune FGT; ToxTune TXT;
 	BounceTune BT;
@@ -117,7 +118,7 @@ public:
 	std::vector<int16_t> cx0, cy0, cx1, cy1, nx0, ny0, nx1, ny1;
 
 private:
-	std::vector<uint8_t> matBuf, elecBuf, shadeBuf, stampBuf, concBuf, stainMBuf, stainABuf, fallNBuf; std::vector<int8_t> dirBuf;
+	std::vector<uint8_t> matBuf, elecBuf, shadeBuf, stampBuf, concBuf, stainMBuf, stainABuf, fallNBuf, fireTBuf; std::vector<int8_t> dirBuf;
 	std::vector<uint16_t> lifeBuf, burnBuf; std::vector<float> velBuf, hvBuf, creepBuf;
 	int curStamp = 1;
 	std::deque<int> cracks; bool crackCarve = false;
@@ -142,6 +143,12 @@ private:
 	void swapc(int i, int j, int xi, int yi, int xj, int yj);
 	bool heatNeighbor(int x, int y, bool isFlame);
 	bool liqPocket(int b, int bx);
+	int usExit = -1;   // underSurface가 false일 때 찾은 더미 바깥 빈 칸
+	bool underSurface(int j);
+	struct Bolt { int x, y; double a, E; int k, sp; double dur; int spd; };
+	std::vector<Bolt> bolts;
+	void spawnBolt(double x, double y, double a, double E, int k, int splits, double dur);
+	void stepBolts();
 	bool canFallInto(int m, int d);
 	bool near(int x, int y, int m, int r);
 	void blobSet(int cx, int cy, int r, int from, int to);

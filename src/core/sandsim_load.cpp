@@ -19,7 +19,7 @@ static bool build_table(MatTable &T, const JVal &mats, const JVal &rx, int RES, 
 	for (int i = 0; i < MAXM; i++) {
 		T.kindOf[i] = K_NONE; T.densOf[i] = NaN; T.flowOf[i] = 0; T.gravOf[i] = NaN; T.flowSpdOf[i] = NaN; T.dampOf[i] = NaN; T.spreadOf[i] = NaN;
 		T.cohOf[i] = NaN; T.tensOf[i] = NaN; T.viscOf[i] = NaN; T.stickOf[i] = NaN; T.gripOf[i] = NaN; T.slideOf[i] = NaN; T.crackOf[i] = NaN;
-		T.needsO2[i] = 0; T.durOf[i] = 0; T.conductOf[i] = 0; T.hotOf[i] = 0;
+		T.needsO2[i] = 0; T.durOf[i] = 0; T.conductOf[i] = 0; T.hotOf[i] = 0; T.fireTOf[i] = 70;
 		T.looseOf[i] = -1; T.heatToOf[i] = -1; T.coolToOf[i] = -1; T.burnToOf[i] = -1; T.expireToOf[i] = -1;
 		T.heatPOf[i] = NaN; T.quenchOf[i] = NaN; T.igniteOf[i] = NaN; T.smokeOf[i] = NaN; T.expirePOf[i] = NaN;
 		T.ignCOf[i] = 0; T.sweepOf[i] = 5; T.explR[i] = 0; T.explP[i] = 0;
@@ -56,6 +56,11 @@ static bool build_table(MatTable &T, const JVal &mats, const JVal &rx, int RES, 
 		T.slideOf[i] = (float)m.num("slide", 0.5);
 		const JVal *burn = m.get("burn");
 		T.needsO2[i] = burn && !burn->has("explode") ? 1 : 0;
+		{   // 불의 세기(v39): 산소가 있으면 이 값으로 다시 채워지고, 클수록 잘 번진다. 물질 JSON에 "fireT"를 주면 그 값
+			static const std::pair<const char *, int> FT[] = { { "oil", 95 }, { "wood", 55 }, { "gunpowder", 80 }, { "fgas", 70 }, { "fgas2", 70 }, { "toxgas", 60 }, { "acidgas", 60 }, { "slime", 50 } };
+			const std::string id = m.str("id"); for (auto &q : FT) if (id == q.first) T.fireTOf[i] = (uint8_t)q.second;
+			if (m.has("fireT")) T.fireTOf[i] = (uint8_t)m.num("fireT", 70);
+		}
 		T.crackOf[i] = (float)m.num("crack", 0);
 		T.durOf[i] = (uint8_t)m.num("dur", 0); T.looseOf[i] = m.has("loose") ? MID(m.str("loose")) : -1;
 		T.heatToOf[i] = m.has("heatTo") ? MID(m.str("heatTo")) : -1; T.heatPOf[i] = (float)m.num("heatP", 0);
@@ -148,6 +153,7 @@ World::World(const std::string &materials_json, const std::string &reactions_jso
 	shadeBuf.assign(S + 2 * G, 0); shade = shadeBuf.data() + G;
 	stampBuf.assign(S + 2 * G, 0); stamp = stampBuf.data() + G;
 	concBuf.assign(S + 2 * G, 0); conc = concBuf.data() + G;
+	fireTBuf.assign(S + 2 * G, 0); fireT = fireTBuf.data() + G;
 	stainMBuf.assign(S + 2 * G, 0); stainM = stainMBuf.data() + G;
 	stainABuf.assign(S + 2 * G, 0); stainA = stainABuf.data() + G;
 	fallNBuf.assign(S + 2 * G, 0); fallN = fallNBuf.data() + G;

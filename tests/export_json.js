@@ -1,6 +1,6 @@
 // Export MATDEF/REACTIONS (+ per-material liquid and gas tables) to JSON for the C++ engine
 const fs = require('fs'), path = require('path');
-const src = fs.readFileSync(process.argv[3] || path.join(__dirname, 'original_sim_v36.js'), 'utf8');
+const src = fs.readFileSync(process.argv[3] || path.join(__dirname, 'original_sim_v39.js'), 'utf8');
 const S = new Function(src + '\nreturn { MATDEF, REACTIONS, LIQ, GASC, GLIFT, GJIT, GFLW, GSPD, GLAT, GSPL, GPROB, MID };')();
 const out = S.MATDEF.map((m, i) => {
   const o = Object.assign({}, m);

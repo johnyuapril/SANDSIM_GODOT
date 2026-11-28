@@ -3,7 +3,7 @@
 # 필요: node, g++ (또는 clang++). 원본 JS 시뮬 경로를 첫 인자로 준다(SIM-BEGIN~SIM-END 부분만 잘라낸 파일).
 set -e
 cd "$(dirname "$0")"
-SIM_JS="${1:-original_sim_v36.js}"
+SIM_JS="${1:-original_sim_v39.js}"
 ${CXX:-g++} -std=c++17 -O2 -ffp-contract=off -o /tmp/sandsim_runner scenario_runner.cpp ../src/core/sandsim.cpp ../src/core/sandsim_load.cpp
 fail=0
 for f in scenarios/*.json; do

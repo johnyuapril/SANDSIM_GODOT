@@ -1,4 +1,3 @@
-// SIM-BEGIN
 // ============================================================================
 // 물질 정의: 성질만 적는다. 이름이 붙은 조합은 없다.
 //  kind: gas(기체, 위로) powder(가루, 아래·대각선) liquid(액체, 아래·옆으로) static(고정) fire(불꽃)
@@ -99,6 +98,8 @@ const cohOf = new Float32Array(N), tensOf = new Float32Array(N), viscOf = new Fl
 const stickOf = new Float32Array(N), gripOf = new Float32Array(N), slideOf = new Float32Array(N), needsO2 = new Uint8Array(N), crackOf = new Float32Array(N), dampOf = new Float32Array(N), spreadOf = new Float32Array(N);
 const kindOf = new Uint8Array(N), densOf = new Float32Array(N), flowOf = new Uint8Array(N), gravOf = new Float32Array(N), flowSpdOf = new Float32Array(N);
 const durOf = new Uint8Array(N), looseOf = new Int16Array(N), heatToOf = new Int16Array(N), heatPOf = new Float32Array(N);
+const fireTOf = new Uint8Array(N).fill(70);   // 불의 세기(불 세기 방식): 산소가 있으면 이 값으로 다시 채워지고, 클수록 잘 번진다
+{ const T = { oil: 95, wood: 55, gunpowder: 80, fgas: 70, fgas2: 70, toxgas: 60, acidgas: 60, slime: 50 }; MATDEF.forEach((m, i) => { if (T[m.id] !== undefined) fireTOf[i] = T[m.id]; }); }
 const quenchOf = new Float32Array(N), conductOf = new Uint8Array(N), hotOf = new Uint8Array(N), coolToOf = new Int16Array(N);
 const ignCOf = new Uint8Array(N), sweepOf = new Uint8Array(N).fill(5), igniteOf = new Float32Array(N), burnMin = new Uint16Array(N), burnMax = new Uint16Array(N), burnToOf = new Int16Array(N), smokeOf = new Float32Array(N);
 const explR = new Uint8Array(N), explP = new Uint8Array(N);
@@ -188,7 +189,7 @@ const MIXG = new Uint8Array(N); for (const id of ['water', 'acid', 'blood', 'poi
 function createSim() {
   const S = W * H;
   const vel = new Float32Array(S), dir = new Int8Array(S), hv = new Float32Array(S), stainM = new Uint8Array(S), stainA = new Uint8Array(S), fallN = new Uint8Array(S), creep = new Float32Array(S);   // 낙하 속도, 기체 옆 방향, 액체 옆 속도
-  const conc = new Uint8Array(S);   // 기체 농도(0~255): 퍼질수록 옅어지고, 옅을수록 덜 보이고 덜 해롭다
+  const conc = new Uint8Array(S), fireT = new Uint8Array(S);   // fireT: 타는 칸의 불 세기(0~100)   // 기체 농도(0~255): 퍼질수록 옅어지고, 옅을수록 덜 보이고 덜 해롭다
   const mat = new Uint8Array(S), life = new Uint16Array(S), burn = new Uint16Array(S), elec = new Uint8Array(S), shade = new Uint8Array(S), stamp = new Uint8Array(S);
   let curStamp = 1, frame = 0;
   // 청크마다 "이번 프레임에 볼 영역"과 "다음 프레임에 볼 영역"
@@ -201,7 +202,7 @@ function createSim() {
   function ev(name, n = 1) { events.set(name, (events.get(name) || 0) + n); }
   const particles = [];
   const TSZ = 64, TW = Math.ceil(W / TSZ), tileDirty = new Uint8Array(TW * Math.ceil(H / TSZ)).fill(1);   // 강체 충돌 모양을 다시 만들 타일
-  const hooks = {}, cracks = [], crackFx = []; let crackCarve = false;
+  const hooks = {}, cracks = [], crackFx = [], boltFx = []; let crackCarve = false;
   const broken = [];   // 고정 물질이 사라진 칸(무너짐 검사용)
   const explQueue = [];
   let lastActiveCells = 0, lastActiveChunks = 0;
@@ -240,7 +241,7 @@ function createSim() {
     if (!crackCarve && crackOf[mat[i]] && m !== mat[i] && cracks.length < 2000) cracks.push(i, mat[i]);   // 금: 다음 단계에 이웃으로 번짐
     if (o3 !== n3) tileDirty[(y >> 6) * TW + (x >> 6)] = 1;
     stainA[i] = 0; fallN[i] = 0; creep[i] = 0;
-    rowVer[y]++; mat[i] = m; burn[i] = 0; elec[i] = 0; vel[i] = 0; dir[i] = 0; hv[i] = 0; shade[i] = (rnd() * 255) | 0;
+    rowVer[y]++; mat[i] = m; burn[i] = 0; fireT[i] = 0; elec[i] = 0; vel[i] = 0; dir[i] = 0; hv[i] = 0; shade[i] = (rnd() * 255) | 0;
     life[i] = lifeMax[m] ? (lifeK[m] !== 1 ? Math.min(65535, rint(lifeMin[m], lifeMax[m]) * lifeK[m] | 0) || 1 : rint(lifeMin[m], lifeMax[m])) : 0;
     conc[i] = c !== undefined && SOLU[m] ? c : (kindOf[m] === 0 && m !== AIR) || SOLU[m] ? 255 : 0;
     stamp[i] = curStamp;
@@ -254,7 +255,7 @@ function createSim() {
     t = mat[i]; mat[i] = mat[j]; mat[j] = t;
     t = life[i]; life[i] = life[j]; life[j] = t;
     t = conc[i]; conc[i] = conc[j]; conc[j] = t;
-    t = burn[i]; burn[i] = burn[j]; burn[j] = t;
+    t = burn[i]; burn[i] = burn[j]; burn[j] = t; t = fireT[i]; fireT[i] = fireT[j]; fireT[j] = t;
     t = elec[i]; elec[i] = elec[j]; elec[j] = t;
     t = shade[i]; shade[i] = shade[j]; shade[j] = t;
     t = vel[i]; vel[i] = vel[j]; vel[j] = t; t = dir[i]; dir[i] = dir[j]; dir[j] = t; t = hv[i]; hv[i] = hv[j]; hv[j] = t; t = fallN[i]; fallN[i] = fallN[j]; fallN[j] = t; t = creep[i]; creep[i] = creep[j]; creep[j] = t;
@@ -268,7 +269,7 @@ function createSim() {
       let o2 = false; for (const d of [-1, 1, -W, W]) { const jj = i + d; if (jj >= 0 && jj < W * H && ((kindOf[mat[jj]] === 0 && !SMOKY[mat[jj]]) || kindOf[mat[jj]] === 4)) { o2 = true; break; } }
       if (!o2) return false;
     }
-    if (igniteOf[m] > 0 && burn[i] === 0 && conc[i] >= ignCOf[m]) { burn[i] = rint(burnMin[m], burnMax[m]); wake(x, y); ev('불붙음: ' + MATDEF[m].name); return true; }   // 기체는 짙을 때만(임계 농도) 불붙음
+    if (igniteOf[m] > 0 && burn[i] === 0 && conc[i] >= ignCOf[m]) { burn[i] = rint(burnMin[m], burnMax[m]); fireT[i] = fireTOf[m]; wake(x, y); ev('불붙음: ' + MATDEF[m].name); return true; }   // 기체는 짙을 때만(임계 농도) 불붙음
     return false;
   }
 
@@ -292,6 +293,14 @@ function createSim() {
   }
 
   // 가루 틈에 갇힌 액체 칸인가(아래·옆에 같은 액체·빈 칸·다른 액체가 없음): 가루가 이 칸과 자리를 바꾸면 물이 위로 밀려 올라가므로 막는다
+  // 이 칸의 줄이 수면 아래인가: 같은 줄을 좌우로 가루·액체를 지나 훑어, 어느 쪽이든 빈 칸(공기)이 나오면 수면 위(물 밖 더미)다.
+  //  벽이나 훑는 거리 끝까지 공기가 없으면 물속. 가루가 물을 밀어 올릴 때 물이 수면 위 더미 속으로 따라 올라가지 않게 쓴다
+  //  (공기 칸 바로 아래가 물이면 그 줄이 곧 수면 → 물속으로 본다. 수면보다 한 줄 넘게 올라가지 않음)
+  let usExit = -1;   // underSurface가 false일 때 찾은 더미 바깥 빈 칸(물을 빼낼 곳)
+  function underSurface(j) { const y0 = (j / W) | 0, x0 = j - y0 * W, L = 64 * RES; usExit = -1;
+    for (const s of [-1, 1]) for (let d = 1, x = x0 + s; d <= L && x >= 0 && x < W; d++, x += s) { const c = y0 * W + x, k = kindOf[mat[c]]; if (k === 1 || k === 2) continue;
+      if ((k === 0 || k === 4) && !(y0 + 1 < H && kindOf[mat[c + W]] === 2)) { usExit = c; return false; } break; }
+    return true; }
   function liqPocket(b, bx) { if (b + W >= W * H) return false; const o = c => kindOf[c] === 0 || kindOf[c] === 2 || kindOf[c] === 4; return !(o(mat[b + W]) || (bx > 0 && o(mat[b - 1])) || (bx + 1 < W && o(mat[b + 1]))); }
   // 아래로 떨어지는 물질(가루·액체)이 dst 자리로 갈 수 있나
   function canFallInto(m, d) {
@@ -376,9 +385,15 @@ function createSim() {
     if (burn[i] > 0) {
       wake(x, y);
       // 산소: 타는 칸은 이웃에 공기(또는 기체·불꽃)가 있어야 계속 탄다. 물속·밀폐된 곳에서는 서서히 꺼진다(화약·가스처럼 스스로 타는 것은 예외)
-      if (needsO2[m] && (frame + i) % 4 === 0) { let o2 = false; for (const d of [-1, 1, -W, W]) { const jj = i + d; if (jj >= 0 && jj < W * H && ((kindOf[mat[jj]] === 0 && !SMOKY[mat[jj]]) || kindOf[mat[jj]] === 4)) { o2 = true; break; } } if (!o2 && rnd() < 0.35) { burn[i] = 0; ev('산소가 없어 꺼짐'); return; } }
+      if (ALT_FIRE) {   // v39 산소: 바로 위 세 칸 중 빈 곳(공기·기체·불꽃)이 있으면 불 세기를 다시 채우고, 막혔으면 1씩 줄어 0이 되면 꺼짐
+        if (!fireT[i]) fireT[i] = fireTOf[m];
+        if (needsO2[m]) { let o2 = false; if (y > 0) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx < 0 || xx >= W) continue; const q = mat[i - W + dx], kq = kindOf[q]; if ((kq === 0 && !SMOKY[q]) || kq === 4) { o2 = true; break; } }
+          if (o2) fireT[i] = fireTOf[m]; else if (--fireT[i] === 0) { burn[i] = 0; ev('산소가 없어 꺼짐'); return; } }
+      }
+      else if (needsO2[m] && (frame + i) % 4 === 0) { let o2 = false; for (const d of [-1, 1, -W, W]) { const jj = i + d; if (jj >= 0 && jj < W * H && ((kindOf[mat[jj]] === 0 && !SMOKY[mat[jj]]) || kindOf[mat[jj]] === 4)) { o2 = true; break; } } if (!o2 && rnd() < 0.35) { burn[i] = 0; ev('산소가 없어 꺼짐'); return; } }
       if (stainA[i] > 40 && stainM[i] === MID.water) { burn[i] = 0; ev('젖어서 꺼짐'); return; }
-      if (heatNeighbor(x, y, false) || heatNeighbor(x, y, false)) { burn[i] = 0; return; }
+      if (ALT_FIRE) { const pt = fireT[i] / 100; if ((rnd() < pt && heatNeighbor(x, y, false)) || (rnd() < pt && heatNeighbor(x, y, false))) { burn[i] = 0; return; } }   // 불 세기만큼 옆으로 번짐
+      else if (heatNeighbor(x, y, false) || heatNeighbor(x, y, false)) { burn[i] = 0; return; }
       if (k === 3 && rnd() < 0.6) {   // 그을음: 타는 칸 옆의 아직 안 타는 단단한 칸이 검게 그을린다
         const R3 = 3 * RES, dx = ((rnd() * (2 * R3 + 1)) | 0) - R3, dy = ((rnd() * (2 * R3 + 1)) | 0) - R3, nx = x + dx, ny = y + dy, dd = Math.max(Math.abs(dx), Math.abs(dy));   // 열이 스며든 깊이만큼 옅게
         const j = ny * W + nx;
@@ -524,7 +539,9 @@ function createSim() {
     // 뜨기: 자기보다 무거운 액체 속에 잠긴 가루(얼음조각 등)는 위의 액체와 자리를 바꿔 천천히 떠오른다
     if (k === 1 && y > 0) { const a = mat[i - W]; if (kindOf[a] === 2 && densOf[a] > densOf[m]) { if (rnd() < 0.35) swap(i, i - W, x, y, x, y - 1); else wake(x, y); return; } }
     // 모래 틈에 갇힌 외톨이 물 칸(옆·아래가 모두 막힘) 위의 가루는 그 물과 자리를 바꾸며 가라앉지 않는다(물이 더미 위로 밀려 올라가지 않게. 그 물은 아래로 스며 내려감)
-    const pocket = k === 1 && y + 2 < H && kindOf[mat[i + W]] === 2 && liqPocket(i + W, x);
+    const pocket = k === 1 && y + 2 < H && kindOf[mat[i + W]] === 2 && (liqPocket(i + W, x) || !underSurface(i + W));
+    // 수면 위 더미 속 물 위에 얹힌 가루: 물을 위로 밀어 올리지 않고, 같은 줄 더미 바깥으로 빼낸다(더미 옆으로 배어 나와 흘러내림). 그 뒤 가루가 그 자리로 내려앉음
+    if (pocket && usExit >= 0 && densOf[m] > densOf[mat[i + W]] && rnd() < 0.2) { const ex = usExit % W, ey = (usExit / W) | 0; swap(i + W, usExit, x, y + 1, ex, ey); swap(i, i + W, x, y, x, y + 1); return; }
     if (!pocket && y + 1 < H && canFallInto(m, mat[i + W])) {
       if (stickOf[m] > 0 && vel[i] === 0 && ((y > 0 && kindOf[mat[i - W]] === 3) || (x > 0 && kindOf[mat[i - 1]] === 3) || (x + 1 < W && kindOf[mat[i + 1]] === 3)) && rnd() < stickOf[m]) return;   // 천장·벽에 들러붙어 버팀(잠듦)
       let v = vel[i];
@@ -546,6 +563,7 @@ function createSim() {
       }
       return;
     }
+    if (k === 1 && !pocket && y + 1 < H && kindOf[mat[i + W]] === 2 && densOf[m] > densOf[mat[i + W]]) wake(x, y);   // 물 위에 얹힌 가루는 확률로 못 가라앉았을 뿐 → 잠들지 않고 다음에 다시 시도
     const vHit = vel[i]; vel[i] = 0;
     // 떨어지던 액체가 아직 떨어지는 액체 위에 얹히면 칸이 아니라 튀는 입자가 된다(물줄기가 부딪히며 흩어짐)
     const below = y + 1 < H ? mat[i + W] : -1, belowFalling = below >= 0 && kindOf[below] === 2 && vel[i + W] > 0;
@@ -571,7 +589,7 @@ function createSim() {
         const dx = t === 0 ? s0 : -s0, nx = x + dx;
         if (nx < 0 || nx >= W) continue;
         const jj = i + W + dx;
-        if (canFallInto(m, mat[jj]) && kindOf[mat[i + dx]] !== 3 && !(k === 1 && kindOf[mat[jj]] === 2 && liqPocket(jj, nx))) { swap(i, jj, x, y, nx, y + 1); if (k === 2) { hv[jj] = dx; dir[jj] = 0; } return; }
+        if (canFallInto(m, mat[jj]) && kindOf[mat[i + dx]] !== 3 && !(k === 1 && kindOf[mat[jj]] === 2 && (liqPocket(jj, nx) || !underSurface(jj)))) { swap(i, jj, x, y, nx, y + 1); if (k === 2) { hv[jj] = dx; dir[jj] = 0; } return; }
       }
     } else if (k === 1 && y + 1 < H && ((x > 0 && canFallInto(m, mat[i + W - 1])) || (x + 1 < W && canFallInto(m, mat[i + W + 1])))) wake(x, y);   // 미끄러질 자리가 있을 때만 깨어 있음(없으면 잠듦)
     if (k === 2 && dir[i] < 4) { dir[i]++; wake(x, y); }   // 못 움직여도 몇 프레임은 더 깨어 있어 옆 속도가 쌓일 기회를 준다
@@ -901,6 +919,7 @@ function createSim() {
   //   100번 연속 못 움직이면 잠듦.
   //  불꽃: 35% 확률로 위가 비었으면 위로 올라감. 위가 막혔으면 65% 확률로 옆(무작위 쪽 먼저)의 빈 칸으로. 단계마다 1/16 확률로 꺼짐(평균 16단계).
   let ALT_GAS = false;
+  let ALT_FIRE = true, RAY_EXPL = true, BOLTS = true;   // v39 방식: 불 세기·산소, 광선식 폭발 구멍, 가지 치는 전기·금
   let HALF_GAS = true, MERGE_GAS = true;   // 흐름 기체를 두 단계에 한 번 계산(최적화)
   function gFree(xx, yy) { return xx >= 0 && yy >= 0 && xx < W && yy < H && mat[yy * W + xx] === AIR; }
   function gasCan(m, j) { const d = mat[j]; if (d === AIR) return true; if (kindOf[d] !== 0 || d === m) return false; return rnd() < 0.26 && densOf[m] < densOf[d]; }
@@ -1020,6 +1039,7 @@ function createSim() {
     //  빈 칸이 먼저 나오면 물 밖 마른 더미 → 아래 가루 틈으로 스며 내려간다(수면보다 높은 더미 속에 물이 남지 않게)
     if (y > 0 && y + 2 < H && (kindOf[mat[i - W]] === 1 || kindOf[mat[i + W]] === 1) && mat[i - W] !== m && mat[i + W] !== m && !((x > 0 && mat[i - 1] === m) && (x + 1 < W && mat[i + 1] === m)) && rnd() < 0.5) {
       let up = 0; for (let yy = y - 1, d = 0; yy >= 0 && d < 60 * RES; yy--, d++) { const t = mat[yy * W + x]; const kt = kindOf[t]; if (kt === 1) continue; up = kt === 2 ? 1 : (kt === 0 || kt === 4) ? -1 : 0; break; }
+      up = underSurface(i) ? 1 : -1;   // 위로 훑은 결과 대신 '이 줄이 수면 아래인가'로 정한다: 수면 아래면 위 가루와 자리를 바꿔 떠오르고(가루는 가라앉음), 수면 위 더미 속이면 스며 내려감
       if (up > 0 && kindOf[mat[i - W]] === 1 && densOf[mat[i - W]] > densOf[m]) { swap(i, i - W, x, y, x, y - 1); return; }
       if (up < 0 && kindOf[mat[i + W]] === 1) {
         const s0 = rnd() < 0.5 ? -1 : 1;
@@ -1234,11 +1254,19 @@ function createSim() {
     if (hooks.explode) hooks.explode(cx, cy, r, p);
     const r2 = r * r;
     let bonus = 0;
+    // 광선식 구멍(확률식): 사방으로 광선을 쏘고, 광선마다 가진 힘이 단단한 칸을 지날 때마다 그 단단함만큼 깎인다.
+    //  그래서 무른 흙은 깊게, 단단한 바위 뒤는 얕게 파이고 구멍 가장자리가 들쭉날쭉해진다. 공기·액체·가루는 조금만 깎임
+    let rayM = null; const RD = 2 * r + 1;
+    if (RAY_EXPL && r >= 2) { rayM = new Uint8Array(RD * RD); const nR = Math.ceil(2 * Math.PI * r * 1.5);
+      for (let q = 0; q < nR; q++) { const a = (q + rnd() * 0.6) / nR * 2 * Math.PI, ca = Math.cos(a), sa = Math.sin(a); let E = r * (0.85 + rnd() * 0.35) * 1.3;
+        for (let t = 0; t <= r && E > 0; t += 0.5) { const x = Math.round(cx + ca * t), y = Math.round(cy + sa * t); if (x < 0 || y < 0 || x >= W || y >= H) break; const m = mat[y * W + x];
+          if (kindOf[m] === 3) { if (durOf[m] > p) break; E -= 0.5 * (1 + 2.5 * durOf[m] / Math.max(1, p)); } else E -= 0.5; if (E < 0) break; rayM[(y - cy + r) * RD + x - cx + r] = 1; } } }
     for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) {
       if (x < 0 || y < 0 || x >= W || y >= H) continue;
       const dd = (x - cx) * (x - cx) + (y - cy) * (y - cy);
       if (dd > r2) continue;
       const i = y * W + x, m = mat[i], k = kindOf[m], f = Math.sqrt(dd) / r;
+      if (rayM && k === 3 && !rayM[(y - cy + r) * RD + x - cx + r]) continue;   // 광선이 닿지 못한 단단한 칸은 그대로
       if (absorb && explR[m] && f < 0.7) { bonus++; setCell(x, y, AIR); continue; }
       if (fire && igniteOf[m] > 0 && burn[i] === 0) { ignite(x, y); continue; }
       if (k === 3) {
@@ -1263,6 +1291,17 @@ function createSim() {
         const d = Math.sqrt(dd) || 1, ux = (x - cx) / d, uy = (y - cy) / d, c = conc[i], lf = life[i]; setCell(x, y, AIR);
         for (let t = 0; t < 6; t++) { const rr = R2 + 1 + t + ((rnd() * 3) | 0), tx = Math.round(cx + ux * rr), ty = Math.round(cy + uy * rr); if (tx < 0 || ty < 0 || tx >= W || ty >= H) break;
           const j = ty * W + tx; if (mat[j] === AIR) { setCell(tx, ty, m); conc[j] = c; life[j] = lf; break; } if (mat[j] === m && conc[j] + c <= 255) { conc[j] += c; break; } if (kindOf[mat[j]] === 3) break; } }
+    }
+    if (rayM) {   // 그을음 고리: 구멍 둘레의 남은 단단한 칸이 가장자리로 갈수록 옅게 검어짐(둘레 반경×0.3)
+      const R2 = Math.round(r * 1.35);
+      for (let y = cy - R2; y <= cy + R2; y++) for (let x = cx - R2; x <= cx + R2; x++) { if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const d = Math.hypot(x - cx, y - cy); if (d > R2 || d < r * 0.5) continue; const i = y * W + x; if (kindOf[mat[i]] !== 3 || burn[i]) continue;
+        const f = Math.min(1, Math.max(0, 1 - (d - r * 0.75) / (R2 - r * 0.75))), add = (90 + rnd() * 60) * f; if (add < 8) continue;
+        stainA[i] = Math.min(220, (stainM[i] === FIRE ? stainA[i] : 0) + add); stainM[i] = FIRE; }
+    }
+    if (BOLTS && r >= 6 * RES) {   // 큰 폭발은 금을 낸다: 구멍 가장자리에서 바깥으로 가지 치며 달려가는 금(금 줄기)
+      const nC = 2 + (r >= 12 * RES ? 2 : 0) + (rnd() < 0.5 ? 1 : 0);
+      for (let q = 0; q < nC; q++) { const a = rnd() * Math.PI * 2; spawnBolt(cx + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r * 0.9, a, r * (1 + p * 0.12), 1, 2, Math.max(3, p)); }
     }
     markRect(cx - 3 * r - 9, cy - 3 * r - 9, cx + 3 * r + 9, cy + 3 * r + 9);
     if (bonus > 0) explode(cx, cy, Math.min(16 * RES, Math.round(r + Math.sqrt(bonus))), p + 1, by ? by + '(합쳐짐)' : '합쳐진 폭발', false, fire);
@@ -1385,6 +1424,7 @@ function createSim() {
       for (const g of grp.values()) explQueue.push({ x: Math.round(g.x / g.n), y: Math.round(g.y / g.n), r: g.n > 1 ? Math.min(g.r * 2, Math.round(g.r * Math.sqrt(g.n) * 0.35) || g.r) : g.r, p: g.n > 1 ? Math.min(g.p + 2, g.p + Math.log2(g.n) * 0.5) : g.p, by: g.by });
     }
     let ne = 0;
+    if (bolts.length) stepBolts();
     while (explQueue.length && ne < 40) { const e = explQueue.shift(); explode(e.x, e.y, Math.max(e.r, 1), Math.round(e.p * 10) / 10, e.by); ne++; }
     updateParticles();
     lastActiveCells = cells; lastActiveChunks = chunks;
@@ -1412,6 +1452,28 @@ function createSim() {
     }
   }
   // 전기: 맞은 자리에서 전기가 통하는 칸을 따라 퍼진다 (최대 칸 수 제한)
+  // 달려가는 줄기(전기·금): 가던 방향을 조금씩 틀며 지나갈 수 있는 칸으로 나아가고, 힘이 다하면 멈춘다. 가끔 둘로 갈라진다
+  //  k=0 전기: 전기가 통하는 물질만 지나가며 감전시킨다. k=1 금: 단단한 칸(단단함 ≤ dur)을 지나가며 갈라 놓는다(유리·얼음은 조각으로)
+  const bolts = [];
+  function spawnBolt(x, y, a, E, k, splits, dur) { if (bolts.length < 400) bolts.push({ x: Math.round(x), y: Math.round(y), a, E, k, sp: splits, dur, spd: k === 0 ? 8 * RES : 3 * RES }); }
+  function stepBolts() {
+    for (let n = bolts.length - 1; n >= 0; n--) { const b = bolts[n];
+      for (let mv = 0; mv < b.spd && b.E > 0; mv++) {
+        let ok = false;
+        b.a += (rnd() - 0.5) * 0.45; const sg = rnd() < 0.5 ? 1 : -1;
+        for (const da of [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3]) { const a = b.a + da * sg, nx = Math.round(b.x + Math.cos(a) * 1.2), ny = Math.round(b.y + Math.sin(a) * 1.2);
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H || (nx === b.x && ny === b.y)) continue; const j = ny * W + nx, m = mat[j];
+          if (b.k === 0 ? !conductOf[m] : (kindOf[m] !== 3 || durOf[m] > b.dur)) continue;
+          b.x = nx; b.y = ny; b.a = b.a * 0.5 + a * 0.5; ok = true;
+          if (b.k === 0) { elec[j] = Math.max(elec[j], 24 * RES); wake(nx, ny); b.E -= 1; if (boltFx.length < 40000) boltFx.push(j, 10); }
+          else { b.E -= 1 + durOf[m] * 0.4; setCell(nx, ny, crackOf[m] && looseOf[m] > 0 && rnd() < 0.4 ? looseOf[m] : AIR); if (crackFx.length < 30000) crackFx.push(j, 40); }
+          break; }
+        if (!ok) { b.E = 0; break; }
+        if (b.sp > 0 && rnd() < (b.k === 0 ? 0.05 : 0.04)) { b.sp--; const e = b.E * 0.5; b.E -= e; bolts.push({ x: b.x, y: b.y, a: b.a + (rnd() < 0.5 ? -0.9 : 0.9), E: e, k: b.k, sp: b.sp, dur: b.dur, spd: b.spd }); }
+      }
+      if (b.E <= 0) bolts.splice(n, 1);
+    }
+  }
   function zap(cx, cy, maxCells = 5000 * RES * RES) {
     let start = -1;
     for (let r = 0; r <= 4 * RES && start < 0; r++)
@@ -1429,6 +1491,11 @@ function createSim() {
         if (igniteOf[mat[i]] > 0 && rnd() < 0.3) ignite(x, y);
       }
       ev('전기 불꽃 (통하는 물질 없음)'); return 0;
+    }
+    if (BOLTS) {   // 가지 치는 전기(확률식): 통하는 물질 속을 번개 줄기가 달려가며 갈라진다. 지나간 칸만 감전
+      const sx = start % W, sy = (start / W) | 0, nB = 3 + (rnd() * 2 | 0), E = Math.min(maxCells, 1400 * RES) / nB;
+      for (let q = 0; q < nB; q++) spawnBolt(sx, sy, rnd() * Math.PI * 2, E, 0, 4, 0);
+      elec[start] = 30 * RES; wake(sx, sy); ev('전기 줄기', nB); return Math.round(E * nB);
     }
     const seen = new Uint8Array(W * H), queue = [start]; seen[start] = 1;
     let n = 0, qi = 0;
@@ -1467,7 +1534,7 @@ function createSim() {
     }
   }
 
-  function clear() { broken.length = 0; tileDirty.fill(1); mat.fill(AIR); life.fill(0); burn.fill(0); elec.fill(0); particles.length = 0; explQueue.length = 0; markRect(0, 0, W - 1, H - 1); }
+  function clear() { broken.length = 0; tileDirty.fill(1); mat.fill(AIR); life.fill(0); burn.fill(0); elec.fill(0); fireT.fill(0); bolts.length = 0; particles.length = 0; explQueue.length = 0; markRect(0, 0, W - 1, H - 1); }
 
   // 금으로 떨어져 나온 작은 조각(유리·얼음)은 강체로 만들지 않고 그 자리에서 조각 가루로(강체가 잔뜩 생겨 무거워지는 것을 막음)
   function shatterSmall(comp) {
@@ -1479,11 +1546,10 @@ function createSim() {
     return true;
   }
   return {
-    get altLiq() { return ALT_LIQ; }, set altLiq(v) { ALT_LIQ = !!v; }, get altGas() { return ALT_GAS; }, get halfGas() { return HALF_GAS; }, get mergeGas() { return MERGE_GAS; }, set mergeGas(v) { MERGE_GAS = !!v; }, set halfGas(v) { HALF_GAS = !!v; }, set altGas(v) { ALT_GAS = !!v; },
-    smokeTune: ST, smokeDef: SOOT_DEF, fgasTune: FGT, fgasDef: FG_DEF, toxTune: TXT, toxDef: TOX_DEF, reseed: s => { seed = s >>> 0 || 1; }, W, H, mat, burn, elec, life, conc, shade, vel, hv, stainM, stainA, crackFx, shatterSmall, stamp, particles, events, broken, tileDirty, hooks, wake, markRect, step, paint, rect, setCell, igniteArea, explode, zap, counts, render, clear,
+    get altLiq() { return ALT_LIQ; }, get altFire() { return ALT_FIRE; }, set altFire(v) { ALT_FIRE = !!v; }, get rayExpl() { return RAY_EXPL; }, set rayExpl(v) { RAY_EXPL = !!v; }, get bolts2() { return BOLTS; }, set bolts2(v) { BOLTS = !!v; }, bolts, set altLiq(v) { ALT_LIQ = !!v; }, get altGas() { return ALT_GAS; }, get halfGas() { return HALF_GAS; }, get mergeGas() { return MERGE_GAS; }, set mergeGas(v) { MERGE_GAS = !!v; }, set halfGas(v) { HALF_GAS = !!v; }, set altGas(v) { ALT_GAS = !!v; },
+    smokeTune: ST, smokeDef: SOOT_DEF, fgasTune: FGT, fgasDef: FG_DEF, toxTune: TXT, toxDef: TOX_DEF, reseed: s => { seed = s >>> 0 || 1; }, W, H, mat, burn, elec, life, conc, shade, vel, hv, stainM, stainA, crackFx, boltFx, shatterSmall, stamp, particles, events, broken, tileDirty, hooks, wake, markRect, step, paint, rect, setCell, igniteArea, explode, zap, counts, render, clear,
     get frame() { return frame; }, get activeCells() { return lastActiveCells; }, get activeChunks() { return lastActiveChunks; },
     rects: cur, wakeAll() { markRect(0, 0, W - 1, H - 1); },
   };
 }
 
-// SIM-END
