@@ -1,7 +1,7 @@
 extends Node2D
 # 동굴 난장: 무너지고 타고 터지는 동굴을 달리고 쏘며 출구까지 가는 횡스크롤 액션
 # 조작: A/D 달리기, W·스페이스 점프(물속에서는 헤엄), S 잠수, 마우스 조준, 왼쪽 클릭 사격,
-#       1~4·휠 무기 바꾸기, R 다시 시작, P 멈춤, F3 성능 표시, G 새 그래픽 켜고 끄기
+#       1~5·휠 무기 바꾸기, 오른쪽 클릭 접착폭탄 터뜨리기, R 다시 시작, P 멈춤, F3 성능 표시, G 새 그래픽 켜고 끄기
 # 좌표는 모두 칸 단위. world 노드가 CELL배로 키워 그린다
 
 const CELL := 3.5
@@ -11,6 +11,7 @@ const WEAPONS := [
 	{"name": "산탄총", "rate": 1.5, "color": Color(1, 0.75, 0.55)},
 	{"name": "유탄", "rate": 1.4, "color": Color(0.55, 0.85, 0.4)},
 	{"name": "화염방사기", "rate": 32.0, "color": Color(1, 0.5, 0.15)},
+	{"name": "접착폭탄", "rate": 2.2, "color": Color(1, 0.35, 0.25)},
 ]
 
 var world: Node2D
@@ -120,11 +121,13 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_G: lighting.set_on(not lighting.on); show_msg("새 그래픽 " + ("켬" if lighting.on else "끔"), 1.0)
 			KEY_ESCAPE:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-			KEY_1, KEY_2, KEY_3, KEY_4:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
 				player.weapon = e.physical_keycode - KEY_1
 	if e is InputEventMouseButton and e.pressed:
 		if e.button_index == MOUSE_BUTTON_WHEEL_DOWN: player.weapon = (player.weapon + 1) % WEAPONS.size()
 		elif e.button_index == MOUSE_BUTTON_WHEEL_UP: player.weapon = (player.weapon + WEAPONS.size() - 1) % WEAPONS.size()
+		elif e.button_index == MOUSE_BUTTON_RIGHT and state == "play":
+			if shots.detonate_sticky() > 0: sfx.play("beep", -4.0, 1.6)
 		elif Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and DisplayServer.get_name() != "headless":
 			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
 
@@ -258,6 +261,9 @@ func _fire(gun: Vector2) -> void:
 				var d := a.rotated(randf_range(-0.12, 0.12))
 				shots.add(shots.FLAME, muzzle, d * randf_range(3.0, 4.2) + Vector2(player.vx, player.vy) * 0.5, randi_range(22, 32), 0.9)
 				sfx.play("flame", -12.0, 1.0, 55)
+		4:
+			shots.add(shots.STICKY, muzzle, a * 6.2 + Vector2(player.vx, player.vy) * 0.4, 300, 0.0)
+			sfx.play("throw", -6.0, 0.8)
 
 func hit_enemy(e: Enemy, dmg: float, knock: Vector2) -> void:
 	e.damage(dmg, knock.x, knock.y - 0.2)
@@ -403,7 +409,7 @@ func _draw_player(cv: Node2D) -> void:
 	# 총
 	var gun := p.center() + Vector2(0, -2)
 	var col: Color = WEAPONS[p.weapon].color
-	var len: float = [6.0, 5.5, 5.0, 6.5][p.weapon]
+	var len: float = [6.0, 5.5, 5.0, 6.5, 5.0][p.weapon]
 	cv.draw_line(gun, gun + p.aim * len, Color(0.2, 0.2, 0.22), 1.6)
 	cv.draw_line(gun + p.aim * (len - 1.5), gun + p.aim * len, col, 1.2)
 	if p.weapon == 3:
@@ -469,7 +475,7 @@ func _draw_hud() -> void:
 		hud.draw_string(font, Vector2(290, 37), "불붙음! 물에 뛰어드세요", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 0.6, 0.2))
 	# 무기
 	for i in WEAPONS.size():
-		var r := Rect2(20 + i * 130, 52, 122, 30)
+		var r := Rect2(20 + i * 136, 52, 128, 30)
 		var on: bool = i == player.weapon
 		hud.draw_rect(r, Color(0.15, 0.17, 0.22, 0.85) if not on else (WEAPONS[i].color as Color).darkened(0.35))
 		hud.draw_rect(r, (WEAPONS[i].color as Color) if on else Color(1, 1, 1, 0.15), false, 2.0)

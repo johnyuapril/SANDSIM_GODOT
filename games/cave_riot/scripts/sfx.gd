@@ -23,6 +23,8 @@ func _ready() -> void:
 	sounds["eshot"] = _make(0.12, func(t, n): return (sin(t * 2600.0 - t * t * 9000.0) * 0.5 + n * 0.3) * exp(-t * 25.0))
 	sounds["pickup"] = _make(0.25, func(t, n): return sin(t * (2400.0 + t * 6000.0)) * exp(-t * 9.0) * 0.4)
 	sounds["flame"] = _make(0.08, func(t, n): return n * 0.35 * (1.0 - t / 0.08))
+	sounds["beep"] = _make(0.06, func(t, n): return sin(t * 2 * PI * 1900.0) * 0.35 * (1.0 - t / 0.06))
+	sounds["stick"] = _make(0.1, func(t, n): return (n * 0.6 + sin(t * 700.0) * 0.4) * exp(-t * 40.0))
 	sounds["splat"] = _make(0.15, func(t, n): return n * exp(-t * 25.0) * 0.7 + sin(t * 500.0) * exp(-t * 20.0) * 0.3)
 
 var _lp := 0.0

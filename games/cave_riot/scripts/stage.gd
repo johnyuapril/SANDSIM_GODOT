@@ -119,7 +119,7 @@ func _barrier() -> void:
 		sim.fill_rect(x, ceil_y[x], x, _ground(x) - 1, M("dirtwall"))
 	sim.add_crate(512, _ground(512) - 4, 6)
 	sim.add_barrel(498, _ground(498) - 5, M("oil"))
-	signs.append([470, 200, "흙벽은 쏘면 부서져요\n유탄(3)이면 한 번에!"])
+	signs.append([470, 200, "흙벽은 쏘면 부서져요\n접착폭탄(5)을 붙이고 오른쪽 클릭!"])
 	enemies.append(["gunner", 560, _ground(560) - 16])
 
 func _pool() -> void:

@@ -10,6 +10,7 @@ const PELLET := 1
 const GRENADE := 2
 const FLAME := 3
 const EBULLET := 4
+const STICKY := 5     # 접착 폭발탄: 처음 닿은 벽·적에 달라붙어 잠시 뒤(또는 오른쪽 클릭으로) 크게 터짐
 
 const MAX_FLAMES := 260
 
@@ -22,6 +23,10 @@ class Shot:
 	var bounces := 0
 	var age := 0
 	var hit_ids := {}
+	var stuck := false
+	var target = null       # 붙은 적
+	var off := Vector2.ZERO
+	var dir := Vector2.ZERO    # 붙을 때 날아오던 방향(벽 안쪽)
 
 var game
 var T: Terrain
@@ -82,9 +87,14 @@ func _update(s: Shot) -> bool:
 	if s.life <= 0:
 		if s.kind == GRENADE:
 			_grenade_boom(s)
+		elif s.kind == STICKY:
+			_sticky_boom(s)
 		return false
+	if s.kind == STICKY and s.stuck:
+		return _stuck_update(s)
 	match s.kind:
 		GRENADE: s.vel.y += 0.17
+		STICKY: s.vel.y += 0.12
 		FLAME:
 			s.vel *= 0.95
 			s.vel.y -= 0.025
@@ -101,6 +111,8 @@ func _update(s: Shot) -> bool:
 		# 사람·괴물 맞힘
 		if _hit_actor(s, np):
 			return false
+		if s.stuck:
+			return true
 		var k: int = Terrain.K_STATIC if m < 0 else T.kind[m]
 		if s.kind == FLAME:
 			if k == Terrain.K_LIQUID and m != T.OIL:
@@ -135,6 +147,9 @@ func _hit_actor(s: Shot, p: Vector2) -> bool:
 			if s.kind == GRENADE:
 				_grenade_boom(s)
 				return true
+			if s.kind == STICKY:
+				_stick(s, e)
+				return false
 			if s.kind == FLAME:
 				game.hit_enemy(e, s.dmg, Vector2.ZERO)
 				e.burn = maxi(e.burn, 150)
@@ -148,6 +163,9 @@ func _hit_actor(s: Shot, p: Vector2) -> bool:
 
 func _hit_wall(s: Shot, np: Vector2, cx: int, cy: int, m: int) -> bool:
 	var body := T.sim.body_id_at(cx, cy)
+	if s.kind == STICKY:
+		_stick(s, null)
+		return true
 	if s.kind == GRENADE:
 		# 축별로 튕김
 		var fx := T.solid(floori(np.x), floori(s.pos.y))
@@ -183,6 +201,63 @@ func _hit_wall(s: Shot, np: Vector2, cx: int, cy: int, m: int) -> bool:
 	spark_burst(s.pos, -s.vel.normalized(), 3, col)
 	return false
 
+func _stick(s: Shot, e) -> void:
+	s.stuck = true
+	s.dir = s.vel.normalized() if s.vel.length() > 0.01 else Vector2.RIGHT
+	s.vel = Vector2.ZERO
+	s.life = mini(s.life, 75)
+	if e != null:
+		s.target = e
+		s.off = s.pos - e.center()
+	game.sfx.play("stick", -6.0)
+
+# 붙은 폭탄: 적을 따라가고, 붙은 벽이 사라지면 떨어진다. 점점 빨리 삑삑
+func _stuck_update(s: Shot) -> bool:
+	if s.target != null:
+		if s.target.alive:
+			s.pos = s.target.center() + s.off
+		else:
+			s.target = null; s.stuck = false
+	else:
+		var near := false
+		for o in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			if T.solid(floori(s.pos.x) + o.x, floori(s.pos.y) + o.y): near = true; break
+		if not near: s.stuck = false
+	var period := 6 if s.life < 25 else (12 if s.life < 50 else 20)
+	if s.life % period == 0: game.sfx.play("beep", -12.0, 1.0)
+	return true
+
+func _sticky_boom(s: Shot) -> void:
+	T.sim.explode(floori(s.pos.x), floori(s.pos.y), 16, 7.0)
+	T.sim.ignite(floori(s.pos.x), floori(s.pos.y), 4)
+	# 벽에 붙어 있었으면 벽 안쪽으로 굴을 뚫는다(성형 폭약). 기반암은 그대로
+	if s.stuck and s.target == null:
+		var c := s.pos + s.dir * 8.0
+		var R := 11
+		for y in range(floori(c.y) - R, floori(c.y) + R + 1):
+			for x in range(floori(c.x) - R, floori(c.x) + R + 1):
+				var dd := Vector2(x + 0.5, y + 0.5) - c
+				if dd.length() > R: continue
+				var m := T.mat(x, y)
+				if m < 0 or m == T.BEDROCK or T.sim.body_id_at(x, y) != 0: continue
+				var k := T.kind[m]
+				if k != Terrain.K_STATIC and k != Terrain.K_POWDER: continue
+				T.sim.set_cell(x, y, T.AIR)
+				if randf() < 0.12:
+					var lm: int = T.loose[m] if k == Terrain.K_STATIC else m
+					if lm >= 0 and lm != T.AIR:
+						var v := (dd.normalized() + s.dir * 0.6) * randf_range(1.5, 4.0)
+						T.sim.shoot(x + 0.5, y + 0.5, v.x, v.y - 1.0, lm)
+
+# 오른쪽 클릭: 붙어 있는 접착탄을 모두 바로 터뜨림
+func detonate_sticky() -> int:
+	var n := 0
+	for s in list:
+		if s.kind == STICKY and s.life > 2:
+			s.life = 2 + n * 3   # 한꺼번에 터지면 조금씩 어긋나게
+			n += 1
+	return n
+
 func _grenade_boom(s: Shot) -> void:
 	T.sim.explode(floori(s.pos.x), floori(s.pos.y), 12, 5.0)
 	T.sim.ignite(floori(s.pos.x), floori(s.pos.y), 5)
@@ -201,6 +276,12 @@ func _draw() -> void:
 				draw_circle(s.pos, 1.5, Color(0.25, 0.32, 0.2))
 				if (s.life / 6) % 2 == 0:
 					draw_circle(s.pos, 0.6, Color(1, 0.2, 0.1))
+			STICKY:
+				draw_circle(s.pos, 1.7, Color(0.55, 0.12, 0.1))
+				draw_circle(s.pos, 1.1, Color(0.85, 0.3, 0.15))
+				var per := 6 if s.life < 25 else (12 if s.life < 50 else 20)
+				if not s.stuck or (s.life % per) < per / 2:
+					draw_circle(s.pos + Vector2(0, -0.6), 0.55, Color(1, 0.9, 0.3) if s.stuck else Color(1, 0.4, 0.3))
 			FLAME:
 				var f := clampf(s.age / 26.0, 0.0, 1.0)
 				var c := Color(1, 0.9, 0.4).lerp(Color(0.9, 0.2, 0.05), f)

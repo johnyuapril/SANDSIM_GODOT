@@ -58,17 +58,43 @@ uniform vec2 lamp_dir = vec2(1.0, 0.0);
 uniform float lamp_on = 1.0;
 uniform vec3 air_col = vec3(0.055, 0.059, 0.086);
 
+uniform vec3 gas_cols[8];
+float gassy(vec3 c) {
+	float g = 0.0;
+	for (int i = 0; i < 8; i++) {
+		vec3 k = gas_cols[i];
+		float t = dot(c, k) / max(dot(k, k), 0.0001);
+		g = max(g, step(0.8, t) * step(t, 1.2) * step(distance(c, k * t), 0.05));
+	}
+	return g;
+}
 float solid_at(vec2 cell) {
 	vec3 c = texture(sim_tex, (cell - view_pos) / view_size).rgb;
-	return step(0.03, distance(c, air_col));
+	return step(0.03, distance(c, air_col)) * (1.0 - gassy(c));
 }
 
+vec3 smooth_tex(sampler2D t, vec2 uv) {
+	// 손으로 하는 이중 선형 보간 (뷰포트 그림에 선형 거르기가 안 먹는 경우 대비) + 둘레 4점 평균으로 더 부드럽게
+	vec2 sz = vec2(textureSize(t, 0));
+	vec3 acc = vec3(0.0);
+	for (int k = 0; k < 4; k++) {
+		vec2 o = vec2(float(k % 2) - 0.5, float(k / 2) - 0.5) * 0.9;
+		vec2 p = (uv * sz) + o - 0.5;
+		vec2 i = floor(p); vec2 f = fract(p);
+		vec3 a = texelFetch(t, ivec2(clamp(i, vec2(0.0), sz - 1.0)), 0).rgb;
+		vec3 b = texelFetch(t, ivec2(clamp(i + vec2(1.0, 0.0), vec2(0.0), sz - 1.0)), 0).rgb;
+		vec3 c = texelFetch(t, ivec2(clamp(i + vec2(0.0, 1.0), vec2(0.0), sz - 1.0)), 0).rgb;
+		vec3 d = texelFetch(t, ivec2(clamp(i + vec2(1.0, 1.0), vec2(0.0), sz - 1.0)), 0).rgb;
+		acc += mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	}
+	return acc * 0.25;
+}
 void fragment() {
 	vec2 cell = view_pos + UV * view_size;
 	vec3 here = texture(sim_tex, UV).rgb;
-	float is_air = 1.0 - step(0.03, distance(here, air_col));
+	float is_air = max(1.0 - step(0.03, distance(here, air_col)), gassy(here));
 	vec3 L = vec3(mix(ambient, air_ambient, is_air));
-	L += texture(glow_near, UV).rgb * 2.2 + texture(glow_wide, UV).rgb * 3.5;
+	L += smooth_tex(glow_near, UV) * 2.2 + smooth_tex(glow_wide, UV) * 3.5;
 	for (int i = 0; i < n_lights; i++) {
 		vec4 l = lights[i];
 		float d = distance(cell, l.xy);
@@ -81,7 +107,7 @@ void fragment() {
 		float d = length(v);
 		float cone = smoothstep(0.80, 0.96, dot(v / max(d, 0.001), lamp_dir)) * clamp(1.0 - d / 220.0, 0.0, 1.0);
 		float near = clamp(1.0 - d / 28.0, 0.0, 1.0) * 0.45;
-		float lit = max(cone * 0.95, near);
+		float lit = max(cone * 1.35, near);
 		if (lit > 0.01) {
 			float block = 0.0;
 			for (int s = 1; s <= 14; s++) {
@@ -107,15 +133,39 @@ float vnoise(vec2 p) {
 	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+uniform vec3 gas_cols[8];
 float airy(vec3 c) { return 1.0 - step(0.03, distance(c, air_col)); }
+// 기체(연기·그을음·증기·가스): 엔진 그림에서 색으로 알아본다. 밝기를 ±14% 흔들어 그리므로 너그럽게 비교
+float gassy(vec3 c) {
+	float g = 0.0;
+	for (int i = 0; i < 8; i++) {
+		vec3 k = gas_cols[i];
+		float t = dot(c, k) / max(dot(k, k), 0.0001);
+		g = max(g, step(0.8, t) * step(t, 1.2) * step(distance(c, k * t), 0.05));
+	}
+	return g;
+}
 void fragment() {
 	vec2 px = TEXTURE_PIXEL_SIZE;
 	vec3 c = texture(TEXTURE, UV).rgb;
 	vec2 cell = view_pos + UV * view_size;
-	if (airy(c) > 0.5) {
-		// 빈 곳: 아주 어두운 뒷벽 무늬
+	float is_gas = gassy(c);
+	if (airy(c) > 0.5 || is_gas > 0.5) {
+		// 빈 곳: 아주 어두운 뒷벽 무늬 + 기체는 둘레로 흐린 안개처럼
 		float n = vnoise(cell / 26.0) * 0.6 + vnoise(cell / 8.0) * 0.4;
-		COLOR = vec4(air_col * (0.75 + 0.55 * n), 1.0);
+		vec3 bg = air_col * (0.75 + 0.55 * n);
+		vec3 fog = vec3(0.0); float fw = 0.0;
+		for (int y = -3; y <= 3; y++) {
+			for (int x = -3; x <= 3; x++) {
+				vec3 s = texture(TEXTURE, UV + vec2(float(x), float(y)) * px * 1.5).rgb;
+				float g = gassy(s);
+				fog += s * g; fw += g;
+			}
+		}
+		float dens = fw / 49.0;
+		vec3 gc = fw > 0.0 ? fog / fw : bg;
+		float wisp = 0.7 + 0.6 * vnoise(cell / 5.0 + vec2(TIME * 0.3, -TIME * 0.2));
+		COLOR = vec4(mix(bg, gc * 0.8, clamp(dens * 0.85 * wisp, 0.0, 0.8)), 1.0);
 	} else {
 		float hot = step(0.7, c.r) * step(c.b, 0.42) * step(0.25, c.g) * step(c.g, 0.97);
 		vec3 acc = c; float w = 1.0;
@@ -147,8 +197,57 @@ render_mode blend_add;
 uniform sampler2D glow_near : filter_linear;
 uniform sampler2D glow_wide : filter_linear;
 uniform float strength = 1.0;
+uniform sampler2D sim_tex : filter_nearest;
+uniform vec2 view_pos;
+uniform vec2 view_size;
+uniform vec2 lamp_pos;
+uniform vec2 lamp_dir = vec2(1.0, 0.0);
+uniform float lamp_on = 1.0;
+uniform vec3 air_col = vec3(0.055, 0.059, 0.086);
+uniform vec3 gas_cols[8];
+float gassy(vec3 c) {
+	float g = 0.0;
+	for (int i = 0; i < 8; i++) {
+		vec3 k = gas_cols[i];
+		float t = dot(c, k) / max(dot(k, k), 0.0001);
+		g = max(g, step(0.8, t) * step(t, 1.2) * step(distance(c, k * t), 0.05));
+	}
+	return g;
+}
+vec3 smooth_tex(sampler2D t, vec2 uv) {
+	// 손으로 하는 이중 선형 보간 (뷰포트 그림에 선형 거르기가 안 먹는 경우 대비) + 둘레 4점 평균으로 더 부드럽게
+	vec2 sz = vec2(textureSize(t, 0));
+	vec3 acc = vec3(0.0);
+	for (int k = 0; k < 4; k++) {
+		vec2 o = vec2(float(k % 2) - 0.5, float(k / 2) - 0.5) * 0.9;
+		vec2 p = (uv * sz) + o - 0.5;
+		vec2 i = floor(p); vec2 f = fract(p);
+		vec3 a = texelFetch(t, ivec2(clamp(i, vec2(0.0), sz - 1.0)), 0).rgb;
+		vec3 b = texelFetch(t, ivec2(clamp(i + vec2(1.0, 0.0), vec2(0.0), sz - 1.0)), 0).rgb;
+		vec3 c = texelFetch(t, ivec2(clamp(i + vec2(0.0, 1.0), vec2(0.0), sz - 1.0)), 0).rgb;
+		vec3 d = texelFetch(t, ivec2(clamp(i + vec2(1.0, 1.0), vec2(0.0), sz - 1.0)), 0).rgb;
+		acc += mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	}
+	return acc * 0.25;
+}
 void fragment() {
-	vec3 g = texture(glow_near, UV).rgb * 0.30 + texture(glow_wide, UV).rgb * 0.45;
+	vec3 g = smooth_tex(glow_near, UV) * 0.30 + smooth_tex(glow_wide, UV) * 0.45;
+	// 헤드램프 빛줄기: 공기 중에 희미하게 보이는 빛기둥 (벽에서 끊김)
+	if (lamp_on > 0.5) {
+		vec2 cell = view_pos + UV * view_size;
+		vec2 v = cell - lamp_pos;
+		float d = length(v);
+		float cone = smoothstep(0.86, 0.985, dot(v / max(d, 0.001), lamp_dir)) * clamp(1.0 - d / 200.0, 0.0, 1.0) * smoothstep(2.0, 12.0, d);
+		if (cone > 0.01) {
+			float hits = 0.0;
+			for (int s = 1; s <= 9; s++) {
+				vec3 c = texture(sim_tex, (lamp_pos + v * (float(s) / 10.0) - view_pos) / view_size).rgb;
+				hits += step(0.03, distance(c, air_col)) * (1.0 - gassy(c));
+			}
+			float open = clamp(1.0 - (hits - 0.5) / 2.0, 0.0, 1.0);
+			g += vec3(1.0, 0.93, 0.75) * cone * 0.07 * open;
+		}
+	}
 	COLOR = vec4(g * strength, 1.0);
 }
 """
@@ -183,6 +282,14 @@ func setup(g) -> void:
 	terrain_mat = ShaderMaterial.new()
 	var sh3 := Shader.new(); sh3.code = TERRAIN_SHADER; terrain_mat.shader = sh3
 	game.sim.material = terrain_mat
+	var gc := PackedVector3Array()
+	for id in ["steam", "smoke", "toxgas", "frost", "fgas", "fgas2", "soot", "acidgas"]:
+		var mid: int = game.sim.material_id(id)
+		var col: Color = game.sim.material_info(mid).get("color", Color(0, 0, 0)) if mid >= 0 else Color(-9, -9, -9)
+		gc.append(Vector3(col.r, col.g, col.b))
+	terrain_mat.set_shader_parameter("gas_cols", gc)
+	mul_mat.set_shader_parameter("gas_cols", gc)
+	add_mat.set_shader_parameter("gas_cols", gc)
 	for m in [mul_mat, add_mat]:
 		m.set_shader_parameter("glow_near", near_vp.get_texture())
 		m.set_shader_parameter("glow_wide", wide_vp.get_texture())
@@ -243,6 +350,8 @@ func update_view(view: Rect2i) -> void:
 	mul_mat.set_shader_parameter("lamp_on", 1.0 if p.alive else 0.0)
 	mul_mat.set_shader_parameter("lamp_pos", Vector2(p.x + 3 + p.facing * 2.2, p.y + 1.0))
 	mul_mat.set_shader_parameter("lamp_dir", p.aim)
+	for k in ["sim_tex", "view_pos", "view_size", "lamp_pos", "lamp_dir", "lamp_on"]:
+		add_mat.set_shader_parameter(k, mul_mat.get_shader_parameter(k))
 	# 점 빛 모으기
 	var L := PackedVector4Array(); var C := PackedVector4Array()
 	var add := func(pos: Vector2, radius: float, strength: float, col: Color) -> void:
@@ -267,6 +376,7 @@ func update_view(view: Rect2i) -> void:
 			game.shots.EBULLET: add.call(s.pos, 14.0, 0.7, Color(1, 0.3, 0.2))
 			game.shots.GRENADE: add.call(s.pos, 10.0, 0.5 if (s.life / 6) % 2 == 0 else 0.15, Color(1, 0.25, 0.15))
 			game.shots.BULLET: add.call(s.pos, 8.0, 0.35, Color(1, 0.9, 0.5))
+			game.shots.STICKY: add.call(s.pos, 12.0, 0.6 if (s.life / 5) % 2 == 0 else 0.2, Color(1, 0.35, 0.2))
 	for m in game.medkits:
 		add.call(m, 12.0, 0.5, Color(0.5, 1, 0.6))
 	for e in game.enemies:

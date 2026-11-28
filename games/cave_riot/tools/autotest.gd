@@ -43,7 +43,7 @@ func _tick() -> void:
 	if p.swim > 0.3: inp["up"] = true
 	game.test_input = inp
 	game.test_aim = target
-	if f % 360 == 0: p.weapon = (p.weapon + 1) % 4
+	if f % 360 == 0: p.weapon = (p.weapon + 1) % game.WEAPONS.size()
 	if args.get("god", "1") == "1":
 		p.hp = maxf(p.hp, 60); p.alive = true; p.burn = 0
 		if game.state == "dead": game.state = "play"
@@ -64,6 +64,8 @@ func _tick() -> void:
 		await RenderingServer.frame_post_draw
 		var img := root.get_texture().get_image()
 		img.save_png("%s/f%05d.png" % [args.shots, f])
+		game.sim.get_texture().get_image().save_png("%s/raw%05d.png" % [args.shots, f])
+		print("view ", game.sim.view_rect)
 	if game.state == "win" or f >= int(args.get("frames", "7000")):
 		var cn: Dictionary = game.sim.counts()
 		print("기체: ", {"smoke": cn.get("smoke", 0), "soot": cn.get("soot", 0), "steam": cn.get("steam", 0), "fgas": cn.get("fgas", 0), "fgas2": cn.get("fgas2", 0), "toxgas": cn.get("toxgas", 0), "air": cn.get("air", 0)})
