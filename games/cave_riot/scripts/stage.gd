@@ -60,13 +60,12 @@ func build(seed_: int = 7) -> void:
 		ceil_y[x] = int(round(interp(CEIL_KEYS, x) + noise2.get_noise_1d(x) * camp))
 	# 1) 전부 바위로 채우고 기둥처럼 한 줄씩 판다
 	box(0, 0, W - 1, H - 1, "rock")
-	var dirtwall := M("dirtwall"); var air := M("air"); var bed := M("bedrock")
+	var dirtwall := M("dirtwall"); var air := M("air")
 	for x in W:
 		var f := floor_y[x]; var c := ceil_y[x]
 		sim.fill_rect(x, c - 7, x, c, dirtwall)
 		sim.fill_rect(x, c + 1, x, f - 1, air)
 		sim.fill_rect(x, f, x, mini(H - 1, f + 5), dirtwall)
-		sim.fill_rect(x, mini(H - 1, f + 6), x, mini(H - 1, f + 9), bed)
 	# 흙 속 군데군데 바위 덩이와 화약 주머니
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_
@@ -76,6 +75,7 @@ func build(seed_: int = 7) -> void:
 		sim.paint(x, c - 3, rng.randi_range(2, 4), M("rock"))
 	box(0, 0, 5, H - 1, "bedrock")
 	box(W - 6, 0, W - 1, H - 1, "bedrock")
+	box(0, H - 4, W - 1, H - 1, "bedrock")   # 맨 밑바닥만 안 부서짐 (땅은 끝까지 팔 수 있음)
 	_start_area()
 	_hills()
 	_barrier()
