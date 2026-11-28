@@ -1,37 +1,58 @@
 extends Node2D
 # 렌더 실험장: 시뮬레이션을 매 프레임 읽어 도트로 그리는 셰이더(shaders/pixel_*.gdshaderinc)를 여러 상황에서 맞춰 보는 곳
 # 열기: Godot에서 render_lab.tscn을 열고 F6(현재 장면 실행)
-# 조작: 1~9 상황 바꾸기 · R 다시 · 마우스 왼쪽 = 불 붙이기 · 오른쪽 = 물 붓기 · E = 마우스 자리 폭발
+# 조작: 1~9·0 상황 바꾸기 · R 다시 · 마우스 왼쪽 = 불 붙이기 · 오른쪽 = 물 붓기 · E = 마우스 자리 폭발
 #       G = 셰이더 끄고 켜기(엔진 원래 그림과 비교) · 스페이스 = 멈춤 · 오른쪽 슬라이더로 불꽃 모양 조절
 
 const GW := 320
 const GH := 180
 const SC := 4.0
 const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발로 흩어짐", "4 물로 일부 끄기", "5 기름 웅덩이",
-	"액체", "6 물 붓기", "7 여러 액체", "8 용암과 물"]
+	"액체", "6 물 붓기", "7 여러 액체", "8 용암과 물",
+	"연기", "9 모닥불 연기", "10 증기와 독가스"]
+const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost"]
 const LIQUIDS := [["water", 0.35], ["oil", 0.1], ["acid", 0.3], ["slime", 0.15], ["blood", 0.1], ["poison", 0.25], ["lava", 0.0]]
 const SLIDERS := [
-	["pf_len", "불길 높이", 2.0, 24.0, 12.0],
-	["pf_sway", "흔들림", 0.0, 1.5, 0.35],
-	["pf_tongue", "혀 모양 세기", 0.0, 1.0, 0.75],
-	["pf_twidth", "혀 폭(칸)", 1.0, 12.0, 4.0],
-	["pf_cut", "가장자리 일렁임", 0.0, 1.2, 0.25],
-	["pf_gain", "불 세기", 0.5, 3.0, 1.15],
-	["pf_spread", "좁은 불은 짧게", 0.0, 1.0, 0.6],
-	["pf_speed", "일렁이는 빠르기", 0.0, 3.0, 1.0],
-	["pf_fps", "초당 바뀜(도트 느낌)", 4.0, 60.0, 12.0],
-	["pf_dots", "한 칸에 점 수", 1.0, 4.0, 2.0],
+	["pf_len", "불길 높이", 2.0, 40.0, 22.0],
+	["pf_taper", "위로 가늘어짐", 0.05, 1.5, 0.35],
+	["pf_min", "작은 불 무시", 0.0, 0.8, 0.3],
+	["pf_shape", "열기 곡선", 0.2, 2.0, 0.7],
+	["pf_lobe", "큰 혀 높낮이", 0.0, 1.0, 0.6],
+	["pf_sway", "몸통 휨", 0.0, 1.0, 0.2],
+	["pf_wiggle", "가장자리 물결", 0.0, 1.0, 0.35],
+	["pf_inner", "속 색 일렁임", 0.0, 0.8, 0.45],
+	["pf_split", "끝 갈라짐", 0.0, 1.5, 0.8],
+	["pf_tsize", "갈라진 혀 폭(칸)", 0.5, 8.0, 2.5],
+	["pf_cut", "가장자리 일렁임", 0.0, 0.6, 0.1],
+	["pf_sparks", "불티", 0.0, 1.0, 0.5],
+	["pf_rise", "오르는 빠르기", 0.0, 3.0, 1.0],
+	["pf_fps", "초당 바뀜", 6.0, 60.0, 24.0],
+	["pf_dots", "한 칸에 점 수", 1.0, 8.0, 4.0],
 	["pl_wave", "물결 세기", 0.0, 2.0, 1.0],
 	["pl_shine", "물속 빛줄기", 0.0, 1.0, 0.3],
+	["ps_thick", "연기 진하기", 0.2, 6.0, 3.2],
+	["ps_puff", "연기 몽글몽글", 0.0, 1.0, 0.45],
+	["ps_warp", "연기 비틀기(칸)", 0.0, 4.0, 1.5],
+	["ps_drift", "연기 흐름", 0.0, 2.0, 0.6],
+	["ps_light", "연기 윗면 밝기", 0.0, 0.6, 0.22],
 ]
 
 const SHADER := """
 shader_type canvas_item;
 #include "res://shaders/pixel_fire.gdshaderinc"
 #include "res://shaders/pixel_liquid.gdshaderinc"
+#include "res://shaders/pixel_smoke.gdshaderinc"
 uniform vec2 view_pos;
 uniform vec2 view_size;
 uniform float on = 1.0;
+uniform float glow = 0.35;
+uniform int gas_n = 0;
+uniform int gas_ids[8];
+float gas_at(vec2 uv) {   // 이 칸이 기체인가(엔진 원래 기체 그림을 지우려고)
+	int id = int(texture(pf_mat, uv).r * 255.0 + 0.5);
+	for (int i = 0; i < 8; i++) { if (i < gas_n && gas_ids[i] == id) return 1.0; }
+	return 0.0;
+}
 uniform vec3 air_col = vec3(0.055, 0.059, 0.086);
 void fragment() {
 	vec3 c = texture(TEXTURE, UV).rgb;
@@ -42,10 +63,18 @@ void fragment() {
 		float air = 1.0 - step(0.03, distance(c, air_col));
 		vec3 bg = vec3(0.045, 0.045, 0.07);
 		vec4 liq = pl_liquid(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg);
-		vec3 base = (air > 0.5 || fire > 0.5) ? bg : c * 0.85;
+		float gas = gas_at(UV);
+		vec3 base = (air > 0.5 || fire > 0.5 || gas > 0.5) ? bg : c * 0.85;
 		if (liq.a > 0.5) base = liq.rgb;
+		if (air > 0.5 || gas > 0.5 || fire > 0.5) {
+			vec4 sm = ps_smoke(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
+			base = mix(base, sm.rgb, sm.a);
+		}
 		if (fire > 0.5 && f.a < 0.5) base = pf_c1;   // 혼자 날리는 불 알갱이는 작은 불씨 점
-		COLOR = vec4(mix(base, f.rgb, f.a), 1.0);
+		if (air < 0.5 && fire < 0.5 && gas < 0.5) base += vec3(1.0, 0.45, 0.12) * pf_glow(UV, TEXTURE_PIXEL_SIZE) * glow;   // 둘레 지형에 약한 주황빛
+		// 불꽃은 빈 곳·기체·타는 칸 위에만(타지 않는 벽·나무는 가리지 않음)
+		bool open = air > 0.5 || gas > 0.5 || fire > 0.5;
+		COLOR = vec4(open ? mix(base, f.rgb, f.a) : base, 1.0);
 	}
 }
 """
@@ -76,6 +105,7 @@ func _ready() -> void:
 	sim.material = mat
 	sim.material_texture_on = true
 	mat.set_shader_parameter("pf_fire_id", sim.material_id("fire"))
+	sim.fire_field_id = sim.material_id("fire")
 	var ids := PackedInt32Array(); var cols := PackedVector3Array(); var clr := PackedFloat32Array()
 	for l in LIQUIDS:
 		var id: int = sim.material_id(l[0])
@@ -87,6 +117,13 @@ func _ready() -> void:
 	mat.set_shader_parameter("pl_cols", cols)
 	mat.set_shader_parameter("pl_clear", clr)
 	mat.set_shader_parameter("pl_lava_id", sim.material_id("lava"))
+	var gids := PackedInt32Array(); var gcols := PackedVector3Array()
+	for gname in GASES:
+		var gid: int = sim.material_id(gname)
+		var gc: Color = sim.material_info(gid).get("color", Color.GRAY) if gid >= 0 else Color.GRAY
+		gids.append(gid); gcols.append(Vector3(gc.r, gc.g, gc.b))
+	mat.set_shader_parameter("gas_n", GASES.size())
+	mat.set_shader_parameter("gas_ids", gids)
 	_build_ui()
 	load_scene(1)
 
@@ -194,13 +231,28 @@ func load_scene(n: int) -> void:
 			box(24, g - 80, 60, g - 62, "lava")
 			box(140, g - 20, 300, g, "lava")
 			box(220, 20, 260, 40, "water")
+		9: # 모닥불 연기: 나무 더미 세 개가 타며 연기를 피움
+			for i in 3:
+				var x := 60 + i * 90
+				box(x, g - 8, x + 24, g, "wood")
+				box(x + 4, g - 14, x + 20, g - 9, "wood")
+				box(x + 2, g - 16, x + 22, g - 15, "oil")
+				sim.ignite(x + 12, g - 16, 4)
+		10: # 증기와 독가스: 왼쪽은 용암에 물이 떨어져 증기, 오른쪽은 독가스 덩어리
+			box(30, g - 10, 130, g, "lava")
+			box(60, 30, 100, 45, "water")
+			box(190, g - 50, 280, g - 20, "toxgas")
+			box(200, 20, 260, 40, "steam")
 
 func _cell_at_mouse() -> Vector2i:
 	var p := (get_global_mouse_position() - sim.position) / SC
 	return Vector2i(int(p.x), int(p.y))
 
 func _physics_process(_dt: float) -> void:
-	mat.set_shader_parameter("pf_mat", sim.get_material_texture())
+	var mt := sim.get_material_texture()
+	mat.set_shader_parameter("pf_mat", mt)
+	mat.set_shader_parameter("pf_field", sim.get_fire_field_texture())
+	mat.set_shader_parameter("ps_field", sim.get_gas_field_texture())
 	var c := _cell_at_mouse()
 	var inside := c.x >= 0 and c.y >= 0 and c.x < GW and c.y < GH
 	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): sim.ignite(c.x, c.y, 3)
@@ -210,6 +262,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		match ev.keycode:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9: load_scene(ev.keycode - KEY_0)
+			KEY_0: load_scene(10)
 			KEY_R: load_scene(scene_no)
 			KEY_G: _set_on(not on)
 			KEY_SPACE: paused = not paused; sim.running = not paused

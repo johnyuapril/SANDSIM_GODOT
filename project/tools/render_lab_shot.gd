@@ -5,7 +5,7 @@ var lab
 var f := 0
 var out := "/tmp"
 var sc := 1
-var last := 8
+var last := 10
 const AT := [40, 120, 240]
 
 func _init() -> void:

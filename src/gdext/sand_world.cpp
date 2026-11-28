@@ -86,7 +86,16 @@ void SandWorld::upload() {
 	if (mat_tex_on) {
 		const bool fresh = mimage.is_null() || mimage->get_width() != rw || mimage->get_height() != rh;
 		mpixels.resize((int64_t)rw * rh * 3);
+		fpixels.resize((int64_t)rw * rh * 2);
+		uint8_t *fd = fpixels.ptrw();
 		uint8_t *d = mpixels.ptrw();
+		const size_t wsz = (size_t)world->W * world->H;
+		if (ffield.size() != wsz) ffield.assign(wsz, 0.0f);
+		fmask.resize((size_t)rw * rh);
+		float wsum = 0.0f;
+		for (int k = -ff_r; k <= ff_r; k++) wsum += (float)(ff_r + 1 - std::abs(k));
+		float vsum = 0.0f;
+		for (int k = 0; k <= ff_r; k++) vsum += (float)(ff_r + 1 - k);
 		for (int y = 0; y < rh; y++) {
 			const int row = (ry + y) * world->W + rx;
 			for (int x = 0; x < rw; x++) {
@@ -95,14 +104,107 @@ void SandWorld::upload() {
 				o[0] = world->mat[i];
 				o[1] = world->burn[i] > 0 ? (uint8_t)std::min(255, 40 + world->fireT[i] * 2) : 0;   // 타는 칸: 40~240
 				o[2] = (uint8_t)std::min<int>(255, world->life[i]);
+				fmask[(size_t)y * rw + x] = world->burn[i] > 0 ? 2 : ((ff_id >= 0 && world->mat[i] == ff_id) ? 1 : 0);   // 타는 연료 2, 날리는 불 1
+			}
+		}
+		// 불 바탕: 가로로 넓게 이어진 불(삼각 가중 합)과, 세로로 쌓인 불(타는 막대 — 아래쪽으로 이어진 양) 중 큰 것
+		for (int y = 0; y < rh; y++) {
+			const int row = (ry + y) * world->W + rx;
+			const uint8_t *m = fmask.data() + (size_t)y * rw;
+			for (int x = 0; x < rw; x++) {
+				float s = 0.0f;
+				for (int k = -ff_r; k <= ff_r; k++) {
+					const int xx = x + k;
+					if (xx >= 0 && xx < rw) s += (float)(m[xx] * (ff_r + 1 - std::abs(k)));
+				}
+				float v = 0.0f;
+				if (m[x]) {
+					for (int k = 0; k <= ff_r && y + k < rh; k++)
+						v += (float)(fmask[(size_t)(y + k) * rw + x] * (ff_r + 1 - k));
+				}
+				float val = std::min(1.0f, std::max(s / wsum * 1.1f, v / vsum * 0.4f));
+				float &p = ffield[(size_t)row + x];
+				p = p * ff_keep + val * (1.0f - ff_keep);
+				fd[((int64_t)y * rw + x) * 2] = (uint8_t)std::min(255.0f, p * 255.0f + 0.5f);
+			}
+		}
+		// G: 아래쪽 32칸·좌우 6칸 안의 가장 센 불 바탕(셰이더가 불 없는 곳을 바로 건너뛰게)
+		fcol.resize((size_t)rw * rh);
+		for (int x = 0; x < rw; x++) {
+			uint8_t mx = 0;
+			for (int y = rh - 1; y >= 0; y--) {
+				// 32칸 창의 최댓값: 간단히 다시 훑는다(작은 창)
+				mx = 0;
+				for (int k = 0; k < 32 && y + k < rh; k++) mx = std::max(mx, fd[((int64_t)(y + k) * rw + x) * 2]);
+				fcol[(size_t)y * rw + x] = mx;
+			}
+		}
+		for (int y = 0; y < rh; y++) {
+			for (int x = 0; x < rw; x++) {
+				uint8_t mx = 0;
+				for (int k = -6; k <= 6; k++) { const int xx = x + k; if (xx >= 0 && xx < rw) mx = std::max(mx, fcol[(size_t)y * rw + xx]); }
+				fd[((int64_t)y * rw + x) * 2 + 1] = mx;
+			}
+		}
+		// 기체 바탕: 기체 칸(밀도 1, 그 색)을 가로·세로 상자로 흐리게 모으고 앞 프레임과 섞는다
+		{
+			const int R = gf_r; const float inv = 1.0f / (float)((2 * R + 1) * (2 * R + 1));
+			if (gfield.size() != wsz * 4) gfield.assign(wsz * 4, 0.0f);
+			gtmp.assign((size_t)rw * rh * 4, 0.0f);
+			for (int y = 0; y < rh; y++) {
+				const int row = (ry + y) * world->W + rx;
+				for (int x = 0; x < rw; x++) {
+					float s[4] = { 0, 0, 0, 0 };
+					for (int k = -R; k <= R; k++) {
+						const int xx = x + k; if (xx < 0 || xx >= rw) continue;
+						const int m = world->mat[row + xx];
+						if (world->M.kindOf[m] == 0 && m != world->AIR) {
+							const auto &cc = world->M.color[m];
+							s[0] += 1.0f; s[1] += cc[0]; s[2] += cc[1]; s[3] += cc[2];
+						}
+					}
+					float *o = gtmp.data() + ((size_t)y * rw + x) * 4;
+					o[0] = s[0]; o[1] = s[1]; o[2] = s[2]; o[3] = s[3];
+				}
+			}
+			gpixels.resize((int64_t)rw * rh * 4);
+			uint8_t *gd = gpixels.ptrw();
+			for (int y = 0; y < rh; y++) {
+				const int row = (ry + y) * world->W + rx;
+				for (int x = 0; x < rw; x++) {
+					float s[4] = { 0, 0, 0, 0 };
+					for (int k = -R; k <= R; k++) {
+						const int yy = y + k; if (yy < 0 || yy >= rh) continue;
+						const float *t = gtmp.data() + ((size_t)yy * rw + x) * 4;
+						s[0] += t[0]; s[1] += t[1]; s[2] += t[2]; s[3] += t[3];
+					}
+					float *p = gfield.data() + ((size_t)row + x) * 4;
+					for (int j = 0; j < 4; j++) p[j] = p[j] * gf_keep + s[j] * inv * (1.0f - gf_keep);
+					uint8_t *o = gd + ((int64_t)y * rw + x) * 4;
+					if (p[0] > 0.001f) {
+						o[0] = (uint8_t)std::min(255.0f, p[1] / p[0]); o[1] = (uint8_t)std::min(255.0f, p[2] / p[0]); o[2] = (uint8_t)std::min(255.0f, p[3] / p[0]);
+					} else { o[0] = o[1] = o[2] = 128; }
+					o[3] = (uint8_t)std::min(255.0f, p[0] * 255.0f + 0.5f);
+				}
+			}
+			if (fresh) {
+				gimage = Image::create_from_data(rw, rh, false, Image::FORMAT_RGBA8, gpixels);
+				gtexture = ImageTexture::create_from_image(gimage);
+			} else {
+				gimage->set_data(rw, rh, false, Image::FORMAT_RGBA8, gpixels);
+				gtexture->update(gimage);
 			}
 		}
 		if (fresh) {
 			mimage = Image::create_from_data(rw, rh, false, Image::FORMAT_RGB8, mpixels);
 			mtexture = ImageTexture::create_from_image(mimage);
+			fimage = Image::create_from_data(rw, rh, false, Image::FORMAT_RG8, fpixels);
+			ftexture = ImageTexture::create_from_image(fimage);
 		} else {
 			mimage->set_data(rw, rh, false, Image::FORMAT_RGB8, mpixels);
 			mtexture->update(mimage);
+			fimage->set_data(rw, rh, false, Image::FORMAT_RG8, fpixels);
+			ftexture->update(fimage);
 		}
 	}
 	queue_redraw();
@@ -392,6 +494,23 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_material_texture_on"), &SandWorld::get_material_texture_on);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "material_texture_on"), "set_material_texture_on", "get_material_texture_on");
 	ClassDB::bind_method(D_METHOD("get_material_texture"), &SandWorld::get_material_texture);
+	ClassDB::bind_method(D_METHOD("get_fire_field_texture"), &SandWorld::get_fire_field_texture);
+	ClassDB::bind_method(D_METHOD("get_gas_field_texture"), &SandWorld::get_gas_field_texture);
+	ClassDB::bind_method(D_METHOD("set_gas_field_radius", "r"), &SandWorld::set_gas_field_radius);
+	ClassDB::bind_method(D_METHOD("get_gas_field_radius"), &SandWorld::get_gas_field_radius);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "gas_field_radius"), "set_gas_field_radius", "get_gas_field_radius");
+	ClassDB::bind_method(D_METHOD("set_gas_field_keep", "k"), &SandWorld::set_gas_field_keep);
+	ClassDB::bind_method(D_METHOD("get_gas_field_keep"), &SandWorld::get_gas_field_keep);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gas_field_keep"), "set_gas_field_keep", "get_gas_field_keep");
+	ClassDB::bind_method(D_METHOD("set_fire_field_id", "id"), &SandWorld::set_fire_field_id);
+	ClassDB::bind_method(D_METHOD("get_fire_field_id"), &SandWorld::get_fire_field_id);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "fire_field_id"), "set_fire_field_id", "get_fire_field_id");
+	ClassDB::bind_method(D_METHOD("set_fire_field_radius", "r"), &SandWorld::set_fire_field_radius);
+	ClassDB::bind_method(D_METHOD("get_fire_field_radius"), &SandWorld::get_fire_field_radius);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "fire_field_radius"), "set_fire_field_radius", "get_fire_field_radius");
+	ClassDB::bind_method(D_METHOD("set_fire_field_keep", "k"), &SandWorld::set_fire_field_keep);
+	ClassDB::bind_method(D_METHOD("get_fire_field_keep"), &SandWorld::get_fire_field_keep);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fire_field_keep"), "set_fire_field_keep", "get_fire_field_keep");
 	ClassDB::bind_method(D_METHOD("get_texture"), &SandWorld::get_texture);
 	ClassDB::bind_method(D_METHOD("render_image"), &SandWorld::render_image);
 	ClassDB::bind_method(D_METHOD("get_material_bytes"), &SandWorld::get_material_bytes);

@@ -1,5 +1,7 @@
 // Godot 노드: 칸 시뮬 코어(sandsim::World)를 감싼다.
 #pragma once
+#include <vector>
+#include <algorithm>
 #include "core/sandsim.hpp"
 #include "sand_bodies.h"
 #include <godot_cpp/classes/image.hpp>
@@ -113,6 +115,20 @@ public:
 	void set_material_texture_on(bool v) { mat_tex_on = v; }
 	bool get_material_texture_on() const { return mat_tex_on; }
 	Ref<ImageTexture> get_material_texture() const { return mtexture; }
+	// 불꽃 바탕(물질 그림의 A): 불·타는 칸을 가로로 넓게 모은 값(가까운 불은 한 덩어리), 앞 프레임과 섞어 부드럽게 이어짐
+	void set_fire_field_id(int v) { ff_id = v; }
+	int get_fire_field_id() const { return ff_id; }
+	// 기체 바탕: RGBA8, RGB = 둘레 기체의 평균 색, A = 둘레 기체 밀도(흐리게 모아 앞 프레임과 섞음)
+	Ref<ImageTexture> get_gas_field_texture() const { return gtexture; }
+	void set_gas_field_radius(int v) { gf_r = std::max(0, std::min(8, v)); }
+	int get_gas_field_radius() const { return gf_r; }
+	void set_gas_field_keep(float v) { gf_keep = std::max(0.0f, std::min(0.95f, v)); }
+	float get_gas_field_keep() const { return gf_keep; }
+	Ref<ImageTexture> get_fire_field_texture() const { return ftexture; }   // RG8: R = 칸마다 불 바탕, G = 아래·옆 가까이에 있는 가장 센 바탕
+	void set_fire_field_radius(int v) { ff_r = std::max(0, std::min(16, v)); }
+	int get_fire_field_radius() const { return ff_r; }
+	void set_fire_field_keep(float v) { ff_keep = std::max(0.0f, std::min(0.95f, v)); }
+	float get_fire_field_keep() const { return ff_keep; }
 	Ref<Image> render_image();
 	PackedByteArray get_material_bytes() const;   // 칸마다 물질 번호 1바이트 (셰이더용)
 
@@ -147,6 +163,14 @@ private:
 	Ref<Image> image;
 	Ref<ImageTexture> texture;
 	bool mat_tex_on = false;
+	int ff_id = -1, ff_r = 5;
+	float ff_keep = 0.6f;
+	std::vector<float> ffield;   // 월드 크기, 앞 프레임 값
+	std::vector<uint8_t> fmask, fcol;
+	int gf_r = 3; float gf_keep = 0.5f;
+	std::vector<float> gfield, gtmp;   // 월드 크기×4(밀도, 색×밀도), 가로 흐림 임시
+	Ref<Image> gimage; Ref<ImageTexture> gtexture; PackedByteArray gpixels;
+	Ref<Image> fimage; Ref<ImageTexture> ftexture; PackedByteArray fpixels;
 	Ref<Image> mimage;
 	Ref<ImageTexture> mtexture;
 	PackedByteArray mpixels;
