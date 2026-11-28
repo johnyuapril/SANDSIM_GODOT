@@ -1397,8 +1397,10 @@ std::vector<int> World::counts() const {
 	for (int i = 0; i < S; i++) c[mat[i]]++;
 	return c;
 }
-void World::render(uint8_t *data) {
-	for (int i = 0, p = 0; i < S; i++, p += 4) {
+void World::render(uint8_t *data) { renderRegion(data, 0, 0, W, H); }
+// 화면에 보이는 부분만 그린다(큰 맵에서 빠르게). 전체를 그리면 render()와 같은 순서·같은 난수 사용
+void World::renderRegion(uint8_t *data, int rx, int ry, int rw, int rh) {
+	for (int yy = ry; yy < ry + rh; yy++) for (int xx = rx, i = yy * W + rx, p = (yy - ry) * rw * 4; xx < rx + rw; xx++, i++, p += 4) {
 		const int m = mat[i]; const auto &col = M.color[m];
 		double r = col[0], g = col[1], b = col[2];
 		if (m == FIRE) { const double t = rnd(); r = 255; g = 90 + t * 140; b = 20 + t * 40; }
@@ -1409,11 +1411,11 @@ void World::render(uint8_t *data) {
 		data[p] = cl(r); data[p + 1] = cl(g); data[p + 2] = cl(b); data[p + 3] = 255;
 	}
 	for (auto &pt : particles) {
-		const int x = trunc32(pt.x), y = trunc32(pt.y); if (x < 0 || y < 0 || x >= W || y >= H) continue;
-		const int p = (y * W + x) * 4; const auto &col = M.color[pt.m];
+		const int x = trunc32(pt.x), y = trunc32(pt.y); if (x < rx || y < ry || x >= rx + rw || y >= ry + rh) continue;
+		const int p = ((y - ry) * rw + x - rx) * 4; const auto &col = M.color[pt.m];
 		data[p] = (uint8_t)std::min(255, col[0] + 60); data[p + 1] = (uint8_t)std::min(255, col[1] + 60); data[p + 2] = (uint8_t)std::min(255, col[2] + 60);
 	}
-	auto put = [&](int x, int y, int r, int g, int b) { if (x < 0 || y < 0 || x >= W || y >= H) return; const int p = (y * W + x) * 4; data[p] = (uint8_t)r; data[p + 1] = (uint8_t)g; data[p + 2] = (uint8_t)b; };
+	auto put = [&](int x, int y, int r, int g, int b) { if (x < rx || y < ry || x >= rx + rw || y >= ry + rh) return; const int p = ((y - ry) * rw + x - rx) * 4; data[p] = (uint8_t)r; data[p + 1] = (uint8_t)g; data[p + 2] = (uint8_t)b; };
 	for (size_t q = 0; q + 1 < boltFx.size(); q += 2) { const int j = boltFx[q]; put(j % W, j / W, 200, 230, 255); }   // 전기 줄기
 	for (auto &bm : beams) {   // 광선
 		const Weapon &w = weapons[bm.w]; const double L = std::hypot(bm.x1 - bm.x0, bm.y1 - bm.y0);

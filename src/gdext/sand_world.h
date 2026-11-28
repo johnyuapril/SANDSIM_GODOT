@@ -61,6 +61,9 @@ public:
 	Array get_bodies() const;
 	Vector2 cell_to_global(Vector2 cell) const;
 	Vector2 global_to_cell(Vector2 pos) const;
+	// 그릴 범위(칸). 크기가 0이면 전체. 큰 맵에서 화면에 보이는 곳만 그려 빠르게
+	void set_view_rect(const Rect2i &r) { view_rect = r; }
+	Rect2i get_view_rect() const { return view_rect; }
 	void set_seed(int64_t s);
 	int64_t get_seed() const;
 
@@ -134,6 +137,8 @@ private:
 	float cell_size = 1.0f;
 	uint32_t pending_seed = 0;
 	PackedByteArray pixels;
+	Rect2i view_rect;
+	int img_x = 0, img_y = 0, img_w = 0, img_h = 0;
 	Ref<Image> image;
 	Ref<ImageTexture> texture;
 	bool in_bounds(int x, int y) const { return world && x >= 0 && y >= 0 && x < world->W && y < world->H; }

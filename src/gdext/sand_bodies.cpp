@@ -492,12 +492,12 @@ void SandBodies::fluidForces(SBody &B) {
 
 void SandBodies::hit(int x, int y, double vx, double vy, double dmg) {
 	if (x < 0 || y < 0 || x >= W || y >= H) return;
-	SBody *B = bodyAt(x, y); if (!B) return;
+	SBody *B = bodyAtGeom(x, y); if (!B) return;   // 틱 사이(덩어리가 지워진 때)에 GDScript에서 불러도 맞게 모양으로 찾음
 	double L = std::hypot(vx, vy); if (!L) L = 1; const double J = 0.03 * std::max(2.0, dmg);
 	applyImpulse(*B, vx / L * J, vy / L * J, x + 0.5, y + 0.5);
 	if (B->hasBoom && B->boom.fuse < 0) { B->boom.hp -= dmg; if (B->boom.hp <= 0) B->boom.fuse = 2; }
 }
-void SandBodies::press(double x, double y, double kg) { SBody *B = bodyAt((int)x, (int)y); if (!B) return; applyForce(*B, 0, kg * GRAV, x + 0.5, y + 0.5); wakeBody(*B); }
+void SandBodies::press(double x, double y, double kg) { SBody *B = bodyAtGeom((int)x, (int)y); if (!B) return; applyForce(*B, 0, kg * GRAV, x + 0.5, y + 0.5); wakeBody(*B); }
 SBody *SandBodies::bodyAtGeom(int x, int y, int *matOut) {
 	if (SBody *B = bodyAt(x, y)) { if (matOut) *matOut = S->mat[y * W + x]; return B; }
 	for (SBody *B : bodies) {

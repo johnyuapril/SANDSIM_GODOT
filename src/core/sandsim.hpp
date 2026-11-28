@@ -114,6 +114,7 @@ public:
 	void wakeAll() { markRect(0, 0, W - 1, H - 1); }
 	void reseed(uint32_t s) { seed = s ? s : 1; }
 	void render(uint8_t *rgba) ; // W*H*4 바이트
+	void renderRegion(uint8_t *rgba, int rx, int ry, int rw, int rh);   // rw*rh*4 바이트, 칸 (rx,ry)부터
 	bool shatterSmall(const std::vector<int> &comp);
 	std::vector<int> counts() const;
 

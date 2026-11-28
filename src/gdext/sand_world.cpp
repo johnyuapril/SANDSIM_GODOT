@@ -40,9 +40,7 @@ bool SandWorld::setup() {
 	if (rigid) bodies = std::make_unique<SandBodies>(world.get(), physics_scale);
 	world->hookProjHit = [this](int x, int y, double vx, double vy, double dmg) { if (bodies) bodies->hit(x, y, vx, vy, dmg); };
 	world->hookExplode = [this](int x, int y, int r, double p) { if (bodies) bodies->onExplode(x, y, r, p); emit_signal("exploded", x, y, r, p); };
-	pixels.resize((int64_t)world->W * world->H * 4);
-	image = Image::create_empty(world->W, world->H, false, Image::FORMAT_RGBA8);
-	texture = ImageTexture::create_from_image(image);
+	img_w = img_h = 0; image.unref();
 	upload();
 	return true;
 }
@@ -69,8 +67,21 @@ void SandWorld::_notification(int what) {
 
 void SandWorld::upload() {
 	if (!world) return;
-	world->render(pixels.ptrw());
-	image->set_data(world->W, world->H, false, Image::FORMAT_RGBA8, pixels);
+	int rx = 0, ry = 0, rw = world->W, rh = world->H;
+	if (view_rect.size.x > 0 && view_rect.size.y > 0) {
+		rx = std::max(0, view_rect.position.x); ry = std::max(0, view_rect.position.y);
+		rw = std::min(world->W, view_rect.position.x + view_rect.size.x) - rx; rh = std::min(world->H, view_rect.position.y + view_rect.size.y) - ry;
+		if (rw <= 0 || rh <= 0) return;
+	}
+	if (rw != img_w || rh != img_h || image.is_null()) {
+		img_w = rw; img_h = rh;
+		pixels.resize((int64_t)rw * rh * 4);
+		image = Image::create_empty(rw, rh, false, Image::FORMAT_RGBA8);
+		texture = ImageTexture::create_from_image(image);
+	}
+	img_x = rx; img_y = ry;
+	world->renderRegion(pixels.ptrw(), rx, ry, rw, rh);
+	image->set_data(rw, rh, false, Image::FORMAT_RGBA8, pixels);
 	texture->update(image);
 	queue_redraw();
 }
@@ -80,7 +91,7 @@ Ref<Image> SandWorld::render_image() { upload(); return image; }
 void SandWorld::_draw() {
 	if (!auto_draw || texture.is_null() || !world) return;
 	const float s = cell_size / (float)world->RES;
-	draw_texture_rect(texture, Rect2(0, 0, world->W * s, world->H * s), false);
+	draw_texture_rect(texture, Rect2(img_x * s, img_y * s, img_w * s, img_h * s), false);
 }
 
 void SandWorld::step(int n) { if (world) for (int k = 0; k < n; k++) world->step(); }
@@ -276,6 +287,9 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_auto_draw"), &SandWorld::get_auto_draw);
 	ClassDB::bind_method(D_METHOD("set_cell_size", "v"), &SandWorld::set_cell_size);
 	ClassDB::bind_method(D_METHOD("get_cell_size"), &SandWorld::get_cell_size);
+	ClassDB::bind_method(D_METHOD("set_view_rect", "rect"), &SandWorld::set_view_rect);
+	ClassDB::bind_method(D_METHOD("get_view_rect"), &SandWorld::get_view_rect);
+	ADD_PROPERTY(PropertyInfo(Variant::RECT2I, "view_rect"), "set_view_rect", "get_view_rect");
 	ClassDB::bind_method(D_METHOD("set_seed", "s"), &SandWorld::set_seed);
 	ClassDB::bind_method(D_METHOD("get_seed"), &SandWorld::get_seed);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "grid_width"), "set_grid_width", "get_grid_width");

@@ -14,6 +14,10 @@
 | `src/gdext/` | Godot 노드 `SandWorld` |
 | `tests/` | 원본 JS와 비교하는 시나리오 14개와 실행기 |
 
+## 게임
+
+- `games/cave_riot/` — **동굴 난장**: PC 횡스크롤 액션(뛰고 쏘며 무너지는 동굴을 지나감). 그 폴더의 `project.godot`를 열어 F5. 자세한 건 그 폴더의 README.
+
 ## 실행
 
 1. Godot 4.5 이상으로 `project/project.godot`를 연다 (일반판, .NET판 필요 없음)
@@ -43,6 +47,8 @@ sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
 | `auto_draw`, `cell_size` | 노드가 스스로 그릴지, 칸 크기 |
 | `seed` | 난수 씨앗 (같은 씨앗 = 같은 결과) |
 
+- `view_rect`(Rect2i): 그릴 칸 범위. 비우면(크기 0) 전체. 큰 맵에서 화면에 보이는 곳만 그리면 그리기 비용이 크게 줄어듭니다.
+
 그 밖에 `get_cell`, `set_cell`, `counts()`, `material_info(id)`, `get_texture()`, `get_material_bytes()`(셰이더용 물질 번호), `set_tune("soot"|"smoke"|"fgas"|"tox"|"mode", 키, 값)`.
 
 ## 강체 (Godot 물리)
@@ -52,7 +58,7 @@ sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
 - `rigid_bodies = true`(기본)면 켜짐. 물리는 전용 공간에서 칸 1개 = `physics_scale`(기본 8)픽셀로 계산합니다 (Godot 물리는 너무 작은 몸체에서 불안정).
 - 몸체는 매 단계 칸 격자에 찍혔다가(물·모래를 밀어냄) 물리 계산 동안 빠집니다. 그래서 `get_cell`/`body_id_at`은 몸체 모양을 따로 봅니다.
 - 만들기: `add_barrel(x, y, 내용물)`, `add_crate(x, y, 내용물)`, `add_boulder(x, y, 반지름)`, `add_bridge(x0, x1, y)` (양 끝이 벽(단단한 칸)에 붙어야 함)
-- 건드리기: `hit(x, y, vx, vy, 피해)`(총알·칼 맞음), `press(x, y, 무게)`(밟기), 폭발은 자동으로 몸체를 밀고 기름통·가스통을 터뜨림
+- 건드리기: `hit(x, y, vx, vy, 피해)`(총알·칼 맞음), `press(x, y, 무게)`(밟기). 틱 사이(GDScript `_physics_process`)에 불러도 몸체 모양으로 찾아 맞습니다, 폭발은 자동으로 몸체를 밀고 기름통·가스통을 터뜨림
 - 보기: `get_body_count()`, `get_bodies()`(위치·각도·종류), `rigid_stats()`, `cell_to_global()`, `global_to_cell()`
 
 원본과 다른 점: Godot 핀 이음은 Box2D보다 물러서, 흔들다리는 (1) 물리 한 걸음마다 이음 위치를 다시 맞추고 (2) 이음이 붙어 있는 동안 판자를 6배 무겁게 계산합니다(받는 힘도 6배라 물에 뜨는 정도는 같음). 이음은 크게 벌어지거나, 조금 벌어진 채 0.5초 넘게 버티면 끊어집니다.

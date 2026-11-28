@@ -1,0 +1,30 @@
+; Godot 4 프로젝트 설정
+config_version=5
+
+[application]
+
+config/name="동굴 난장"
+config/description="무너지고 타고 터지는 동굴을 뛰고 쏘며 지나가는 횡스크롤 액션 (모래 시뮬 엔진)"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.5", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/canvas_textures/default_texture_filter=0
+
+[gui]
+
+theme/custom_font="res://font.ttf"

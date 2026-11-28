@@ -1,0 +1,485 @@
+extends Node2D
+# 동굴 난장: 무너지고 타고 터지는 동굴을 달리고 쏘며 출구까지 가는 횡스크롤 액션
+# 조작: A/D 달리기, W·스페이스 점프(물속에서는 헤엄), S 잠수, 마우스 조준, 왼쪽 클릭 사격,
+#       1~4·휠 무기 바꾸기, R 다시 시작, P 멈춤, F3 성능 표시
+# 좌표는 모두 칸 단위. world 노드가 CELL배로 키워 그린다
+
+const CELL := 3.5
+
+const WEAPONS := [
+	{"name": "연발총", "rate": 11.0, "color": Color(1, 0.9, 0.5)},
+	{"name": "산탄총", "rate": 1.5, "color": Color(1, 0.75, 0.55)},
+	{"name": "유탄", "rate": 1.4, "color": Color(0.55, 0.85, 0.4)},
+	{"name": "화염방사기", "rate": 32.0, "color": Color(1, 0.5, 0.15)},
+]
+
+var world: Node2D
+var sim: SandWorld
+var T: Terrain
+var stage: Stage
+var shots
+var actors: Node2D
+var cam: Camera2D
+var hud: Control
+var player: Player
+var enemies: Array[Enemy] = []
+var medkits: Array = []
+var state := "play"
+var time := 0.0
+var kills := 0
+var shake := 0.0
+var flash := 0.0
+var msg := ""
+var msg_t := 0.0
+var paused := false
+var show_perf := false
+var arena_on := false
+var arena_spawned := 0
+var arena_t := 0
+var fire_acc := 0.0
+var frame := 0
+var test_input := {}          # 자동 시험용 가짜 입력 (비어 있으면 실제 키보드)
+var test_aim := Vector2.ZERO
+var font: Font = preload("res://font.ttf")
+var sfx
+var last_hp := 100.0
+
+func _ready() -> void:
+	world = Node2D.new()
+	world.scale = Vector2(CELL, CELL)
+	add_child(world)
+	sim = SandWorld.new()
+	sim.grid_width = Stage.W
+	sim.grid_height = Stage.H
+	sim.res = 1
+	sim.materials_path = "res://data/materials.json"
+	sim.reactions_path = "res://data/reactions.json"
+	sim.bounce_path = "res://data/bounce.json"
+	sim.weapons_path = "res://data/weapons.json"
+	sim.cell_size = 1.0
+	world.add_child(sim)
+	if not sim.is_ready_world():
+		sim.setup()
+	T = Terrain.new(sim)
+	shots = preload("res://scripts/shots.gd").new()
+	actors = Node2D.new()
+	world.add_child(actors)
+	world.add_child(shots)
+	shots.setup(self)
+	actors.draw.connect(_draw_actors)
+	cam = Camera2D.new()
+	add_child(cam)
+	cam.make_current()
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	hud = Control.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(hud)
+	hud.draw.connect(_draw_hud)
+	sim.exploded.connect(_on_exploded)
+	sfx = preload("res://scripts/sfx.gd").new()
+	add_child(sfx)
+	if not OS.has_feature("headless") and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+	restart()
+
+func restart() -> void:
+	shots.clear_all()
+	stage = Stage.new(sim)
+	stage.build()
+	player = Player.new(T, stage.start.x, stage.start.y)
+	enemies.clear()
+	for e in stage.enemies:
+		enemies.append(Enemy.make(T, e[0], e[1], e[2]))
+	medkits = stage.medkits.duplicate()
+	state = "play"; time = 0.0; kills = 0
+	arena_on = false; arena_spawned = 0
+	show_msg("출구를 찾아 동굴을 빠져나가세요!", 3.0)
+	cam.position = player.center() * CELL
+	cam.reset_smoothing()
+
+func show_msg(t: String, sec := 2.0) -> void:
+	msg = t; msg_t = sec
+
+func key(name: String, code: Key) -> bool:
+	if not test_input.is_empty():
+		return test_input.get(name, false)
+	return Input.is_physical_key_pressed(code)
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo:
+		match e.physical_keycode:
+			KEY_R: restart()
+			KEY_P: paused = not paused; sim.running = not paused
+			KEY_F3: show_perf = not show_perf
+			KEY_ESCAPE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			KEY_1, KEY_2, KEY_3, KEY_4:
+				player.weapon = e.physical_keycode - KEY_1
+	if e is InputEventMouseButton and e.pressed:
+		if e.button_index == MOUSE_BUTTON_WHEEL_DOWN: player.weapon = (player.weapon + 1) % WEAPONS.size()
+		elif e.button_index == MOUSE_BUTTON_WHEEL_UP: player.weapon = (player.weapon + WEAPONS.size() - 1) % WEAPONS.size()
+		elif Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and DisplayServer.get_name() != "headless":
+			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+
+var _jump_was := false
+
+var logic_ms := 0.0
+
+func _physics_process(dt: float) -> void:
+	if paused: return
+	var t0 := Time.get_ticks_usec()
+	_game_step(dt)
+	logic_ms = (Time.get_ticks_usec() - t0) / 1000.0
+
+func _game_step(dt: float) -> void:
+	frame += 1
+	if state == "play": time += dt
+	if msg_t > 0: msg_t -= dt
+	# 입력
+	var jump_down := key("jump", KEY_SPACE) or key("up", KEY_W)
+	var jump_pressed := jump_down and not _jump_was
+	_jump_was = jump_down
+	var aim_cell := test_aim if not test_input.is_empty() else world.get_local_mouse_position()
+	var gun := player.center() + Vector2(0, -2)
+	player.aim = (aim_cell - gun).normalized() if (aim_cell - gun).length() > 0.5 else player.aim
+	if player.aim.x != 0: player.facing = 1 if player.aim.x > 0 else -1
+	player.control(key("left", KEY_A), key("right", KEY_D), key("up", KEY_W), key("down", KEY_S), jump_pressed, jump_down)
+	player.physics()
+	_env_damage(player, 0.6)
+	if player.alive and player.on_ground:
+		var f := player.feet()
+		if sim.body_id_at(int(f.x), int(f.y) + 1) != 0:
+			sim.press(f.x, f.y + 1, 25.0)
+	var firing: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) if test_input.is_empty() else test_input.get("fire", false)
+	if state == "play" and player.alive and firing:
+		fire_acc += dt * float(WEAPONS[player.weapon].rate)
+		fire_acc = minf(fire_acc, 3.0)
+		while fire_acc >= 1.0:
+			fire_acc -= 1.0
+			_fire(gun)
+	else:
+		fire_acc = minf(fire_acc + dt * float(WEAPONS[player.weapon].rate), 1.0)
+	# 적
+	var pc := player.center()
+	for e in enemies:
+		if not e.alive: continue
+		if absf(e.x - pc.x) > 420: continue
+		e.think(self)
+		e.physics()
+		_env_damage(e, 1.0)
+		if e.hp <= 0 and e.alive == false: pass
+	for e in enemies:
+		if not e.alive and e.hp <= 0 and not e.get_meta("dead", false):
+			_on_enemy_dead(e)
+	shots.step()
+	# 구급상자
+	var keep := []
+	for m in medkits:
+		if player.alive and player.rect().grow(2).has_point(m) and player.hp < player.max_hp:
+			player.hp = minf(player.max_hp, player.hp + 40)
+			show_msg("체력 +40", 1.2)
+			sfx.play("pickup", -4.0)
+			shots.spark_burst(m, Vector2.UP, 10, Color(0.4, 1, 0.5))
+		else:
+			keep.append(m)
+	medkits = keep
+	_arena_waves()
+	if player.hp < last_hp - 2.5 and player.alive:
+		sfx.play("hurt", -4.0, 1.0, 250)
+	last_hp = player.hp
+	# 이기고 지기
+	if state == "play":
+		if not player.alive:
+			state = "dead"
+			show_msg("쓰러졌다…  R 로 다시 시작", 999)
+			_gore(player.center(), 30)
+		elif stage.exit_rect.grow(2).intersects(player.rect()):
+			state = "win"
+			show_msg("탈출 성공!  %d초 · 처치 %d  ·  R 로 다시" % [int(time), kills], 999)
+	if player.y > Stage.H + 10 and player.alive:
+		player.damage(999)
+	# 카메라
+	var look := (aim_cell - pc) * 0.18
+	look = look.limit_length(60)
+	var target := (pc + look) * CELL
+	cam.position = cam.position.lerp(target, 0.15)
+	var vs := get_viewport_rect().size
+	cam.position.x = clampf(cam.position.x, vs.x * 0.5, Stage.W * CELL - vs.x * 0.5)
+	cam.position.y = clampf(cam.position.y, vs.y * 0.5, maxf(vs.y * 0.5, Stage.H * CELL - vs.y * 0.5))
+	if shake > 0:
+		cam.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake
+		shake = maxf(0.0, shake * 0.88 - 0.1)
+	else:
+		cam.offset = Vector2.ZERO
+	if flash > 0: flash = maxf(0.0, flash - 0.06)
+	# 화면에 보이는 칸만 그리게 (큰 맵에서 그리기 비용을 1/6로)
+	var tl := (cam.position - vs * 0.5) / CELL
+	sim.view_rect = Rect2i(floori(tl.x) - 8, floori(tl.y) - 8, ceili(vs.x / CELL) + 16, ceili(vs.y / CELL) + 16)
+	actors.queue_redraw()
+	hud.queue_redraw()
+
+func _fire(gun: Vector2) -> void:
+	var a := player.aim
+	var muzzle := gun + a * 5.0
+	# 총구가 벽 속이면 몸 쪽에서 쏜다
+	if T.solid(int(muzzle.x), int(muzzle.y)): muzzle = gun
+	match player.weapon:
+		0:
+			var d := a.rotated(randf_range(-0.045, 0.045))
+			shots.add(shots.BULLET, muzzle, d * 9.0, 90, 7.0, 2)
+			sfx.play("mg", -7.0)
+			shots.spark_burst(muzzle, a, 2, Color(1, 0.9, 0.5), 1.2)
+			shake = maxf(shake, 1.2)
+		1:
+			for i in 9:
+				var d := a.rotated(randf_range(-0.26, 0.26))
+				shots.add(shots.PELLET, muzzle, d * randf_range(7.0, 9.5), randi_range(22, 32), 6.0, 1)
+			shots.spark_burst(muzzle, a, 8, Color(1, 0.85, 0.5), 2.2)
+			player.vx -= a.x * 1.6
+			sfx.play("shotgun", -2.0)
+			player.vy -= a.y * 1.2
+			shake = maxf(shake, 5.0)
+		2:
+			shots.add(shots.GRENADE, muzzle, a * 5.2 + Vector2(player.vx * 0.5, -0.4), 100, 0.0)
+			sfx.play("throw", -6.0)
+			shake = maxf(shake, 2.0)
+		3:
+			if shots.flames < shots.MAX_FLAMES:
+				var d := a.rotated(randf_range(-0.12, 0.12))
+				shots.add(shots.FLAME, muzzle, d * randf_range(3.0, 4.2) + Vector2(player.vx, player.vy) * 0.5, randi_range(22, 32), 0.9)
+				sfx.play("flame", -12.0, 1.0, 55)
+
+func hit_enemy(e: Enemy, dmg: float, knock: Vector2) -> void:
+	e.damage(dmg, knock.x, knock.y - 0.2)
+	e.awake = true
+	sfx.play("hit", -9.0, 1.0, 35)
+
+func _on_enemy_dead(e: Enemy) -> void:
+	e.set_meta("dead", true)
+	kills += 1
+	var c := e.center()
+	_gore(c, 14 if e.type == "flyer" else 24)
+	sfx.play("splat", -4.0)
+	if e.type == "gunner":
+		# 등에 멘 가스통이 터진다
+		sim.explode(int(c.x), int(c.y), 7, 3.5)
+	if e.type == "crawler" and randf() < 0.5:
+		sim.paint(int(c.x), int(c.y), 2, sim.material_id("slime"), 0.6)
+
+func _gore(c: Vector2, n: int) -> void:
+	for i in n:
+		sim.shoot(c.x + randf_range(-2, 2), c.y + randf_range(-2, 2), randf_range(-2.4, 2.4), randf_range(-3.2, -0.4), T.BLOOD)
+	shots.spark_burst(c, Vector2.UP, 10, Color(0.7, 0.05, 0.08), 2.5)
+
+# 불·용암·산에 닿으면 다치고 불이 옮겨 붙는다. 불붙은 몸은 주변에 불을 퍼뜨린다
+func _env_damage(m: Mover, mult: float) -> void:
+	if not m.alive: return
+	var hz := m.hazard
+	var dmg := 0.0
+	if hz.get("fire", 0) > 0:
+		m.burn = maxi(m.burn, 100)
+	if hz.get("lava", 0) > 0:
+		dmg += 2.2 * hz.lava
+		m.burn = maxi(m.burn, 160)
+	if hz.get("acid", 0) > 0:
+		dmg += 0.35 * hz.acid
+	if m.burn > 0:
+		dmg += 0.28
+		if frame % 6 == 0:
+			var c := m.center()
+			shots.spark(c + Vector2(randf_range(-3, 3), randf_range(-4, 2)), Vector2(randf_range(-0.2, 0.2), -0.6), 14, Color(1, 0.6, 0.15), 1.2)
+		if randf() < 0.04:
+			var c2 := m.center()
+			sim.ignite(int(c2.x), int(c2.y), 1)
+	if dmg > 0:
+		if m is Player:
+			(m as Player).hp -= dmg * mult
+			if (m as Player).hp <= 0: (m as Player).alive = false; (m as Player).hp = 0
+		else:
+			m.damage(dmg * mult)
+		m.hurt_flash = maxi(m.hurt_flash, 2)
+
+func _on_exploded(x: int, y: int, r: int, p: float) -> void:
+	var c := Vector2(x + 0.5, y + 0.5)
+	var R := r * 2.4 + 5.0
+	var all: Array = [player]
+	all.append_array(enemies)
+	for m in all:
+		if not m.alive: continue
+		var d: Vector2 = m.center() - c
+		var dist := d.length()
+		if dist > R: continue
+		var f := 1.0 - dist / R
+		var dir := d.normalized() if dist > 0.1 else Vector2.UP
+		var dmg := p * 9.0 * f
+		var kx := dir.x * f * p * 1.0
+		var ky := dir.y * f * p * 0.8 - 1.5 * f
+		if m is Player:
+			(m as Player).hurt(dmg * 0.55, kx, ky)
+			(m as Player).invuln = 0
+		else:
+			hit_enemy(m, dmg, Vector2(kx, ky))
+	var pd := (player.center() - c).length()
+	var vol := -2.0 - clampf(pd / 400.0, 0.0, 1.0) * 22.0
+	if r >= 9: sfx.play("boom", vol, clampf(14.0 / r, 0.7, 1.3), 40)
+	else: sfx.play("small_boom", vol - 2.0, 1.0, 30)
+	shake = maxf(shake, clampf(r * 1.4 - pd * 0.03, 2.0, 16.0))
+	flash = maxf(flash, clampf(r / 40.0, 0.03, 0.2) * clampf(1.0 - pd / 500.0, 0.0, 1.0))
+
+func _arena_waves() -> void:
+	if state != "play": return
+	if not arena_on and player.x > stage.arena_x:
+		arena_on = true
+		show_msg("광장이다! 몰려온다!", 2.0)
+	if arena_on and arena_spawned < 10:
+		arena_t += 1
+		if arena_t % 150 == 0:
+			var sx := 1880.0 if arena_spawned % 2 == 0 else 1600.0
+			var typ := "flyer" if arena_spawned % 3 == 2 else "crawler"
+			var sy := 120.0 if typ == "flyer" else float(stage.floor_y[int(sx)] - 20)
+			var e := Enemy.make(T, typ, sx, sy)
+			e.awake = true
+			enemies.append(e)
+			arena_spawned += 1
+
+# ---- 그리기 ----
+func _draw_actors() -> void:
+	var cv := actors
+	# 출구
+	var ex: Rect2 = stage.exit_rect
+	var pulse := 0.5 + 0.5 * sin(frame * 0.08)
+	cv.draw_rect(ex, Color(0.3, 0.9, 1.0, 0.18 + 0.12 * pulse))
+	cv.draw_rect(ex, Color(0.5, 1, 1, 0.8), false, 0.8)
+	# 구급상자
+	for m in medkits:
+		cv.draw_rect(Rect2(m - Vector2(2.5, 2.5), Vector2(5, 5)), Color(0.9, 0.95, 0.9))
+		cv.draw_rect(Rect2(m - Vector2(0.6, 1.8), Vector2(1.2, 3.6)), Color(0.9, 0.15, 0.15))
+		cv.draw_rect(Rect2(m - Vector2(1.8, 0.6), Vector2(3.6, 1.2)), Color(0.9, 0.15, 0.15))
+	for e in enemies:
+		if e.alive: _draw_enemy(cv, e)
+	if player.alive: _draw_player(cv)
+	# 조준점
+	if state == "play" and player.alive:
+		var a := world.get_local_mouse_position() if test_input.is_empty() else test_aim
+		var col: Color = WEAPONS[player.weapon].color
+		cv.draw_arc(a, 3.0, 0, TAU, 16, col, 0.5)
+		cv.draw_line(a - Vector2(5, 0), a - Vector2(2, 0), col, 0.5)
+		cv.draw_line(a + Vector2(2, 0), a + Vector2(5, 0), col, 0.5)
+		cv.draw_line(a - Vector2(0, 5), a - Vector2(0, 2), col, 0.5)
+		cv.draw_line(a + Vector2(0, 2), a + Vector2(0, 5), col, 0.5)
+
+func _tint(c: Color, m: Mover) -> Color:
+	if m.hurt_flash > 0: return c.lerp(Color.WHITE, 0.7)
+	if m.burn > 0 and (frame / 3) % 2 == 0: return c.lerp(Color(1, 0.5, 0.1), 0.5)
+	return c
+
+func _draw_player(cv: Node2D) -> void:
+	var p := player
+	var x := p.x; var y := p.y
+	if p.invuln > 0 and (frame / 2) % 2 == 0: return
+	var run := sin(p.x * 0.9) * 1.5 if p.on_ground and absf(p.vx) > 0.3 else 0.0
+	# 다리
+	cv.draw_rect(Rect2(x + 0.5, y + 10, 2, 4 + run * 0.3), _tint(Color(0.18, 0.2, 0.28), p))
+	cv.draw_rect(Rect2(x + 3.5, y + 10, 2, 4 - run * 0.3), _tint(Color(0.18, 0.2, 0.28), p))
+	# 몸통(외투)
+	cv.draw_rect(Rect2(x, y + 4, 6, 7), _tint(Color(0.15, 0.55, 0.55), p))
+	cv.draw_rect(Rect2(x, y + 9, 6, 1), _tint(Color(0.35, 0.25, 0.12), p))
+	# 머리와 안전모·전등
+	cv.draw_rect(Rect2(x + 1, y + 0.5, 4, 3.6), _tint(Color(0.95, 0.78, 0.62), p))
+	cv.draw_rect(Rect2(x + 0.5, y, 5, 1.5), _tint(Color(0.95, 0.75, 0.15), p))
+	var lamp := Vector2(x + 3 + p.facing * 2.2, y + 0.8)
+	cv.draw_circle(lamp, 0.7, Color(1, 1, 0.7))
+	# 총
+	var gun := p.center() + Vector2(0, -2)
+	var col: Color = WEAPONS[p.weapon].color
+	var len: float = [6.0, 5.5, 5.0, 6.5][p.weapon]
+	cv.draw_line(gun, gun + p.aim * len, Color(0.2, 0.2, 0.22), 1.6)
+	cv.draw_line(gun + p.aim * (len - 1.5), gun + p.aim * len, col, 1.2)
+	if p.weapon == 3:
+		cv.draw_circle(gun - p.aim * 1.5 + Vector2(0, 1), 1.3, Color(0.7, 0.2, 0.1))
+
+func _draw_enemy(cv: Node2D, e: Enemy) -> void:
+	var x := e.x; var y := e.y
+	match e.type:
+		"crawler":
+			var wig := sin(e.t * 0.4) * 0.6
+			for i in 3:
+				var cx := x + 1.5 + i * 2.0
+				cv.draw_circle(Vector2(cx, y + 4 + (wig if i % 2 == 0 else -wig)), 2.2 - i * 0.2, _tint(Color(0.55, 0.3, 0.6).darkened(i * 0.12), e))
+			var head := Vector2(x + (6.5 if e.facing > 0 else 0.5), y + 3.5)
+			cv.draw_circle(head, 2.0, _tint(Color(0.7, 0.4, 0.75), e))
+			cv.draw_line(head, head + Vector2(e.facing * 2.5, 1.5 + wig), Color(0.95, 0.9, 0.8), 0.6)
+			cv.draw_line(head, head + Vector2(e.facing * 2.5, -0.5 - wig), Color(0.95, 0.9, 0.8), 0.6)
+			cv.draw_circle(head + Vector2(e.facing * 0.6, -0.8), 0.5, Color(1, 0.9, 0.2))
+		"flyer":
+			var flap := sin(e.t * 0.7) * 2.5
+			var c := Vector2(x + 3, y + 2.5)
+			var wc := _tint(Color(0.75, 0.7, 0.55, 0.85), e)
+			cv.draw_colored_polygon(PackedVector2Array([c, c + Vector2(-5, -2 - flap), c + Vector2(-2, 2)]), wc)
+			cv.draw_colored_polygon(PackedVector2Array([c, c + Vector2(5, -2 - flap), c + Vector2(2, 2)]), wc)
+			cv.draw_circle(c, 1.7, _tint(Color(0.45, 0.38, 0.3), e))
+			cv.draw_circle(c + Vector2(e.facing * 1.0, -0.4), 0.5, Color(1, 0.3, 0.2))
+		"gunner":
+			cv.draw_rect(Rect2(x + 1, y + 9, 2, 4), _tint(Color(0.25, 0.2, 0.15), e))
+			cv.draw_rect(Rect2(x + 4, y + 9, 2, 4), _tint(Color(0.25, 0.2, 0.15), e))
+			cv.draw_rect(Rect2(x, y + 3.5, 7, 6.5), _tint(Color(0.6, 0.25, 0.18), e))
+			# 등에 멘 가스통
+			var bx := x - 1.5 if e.facing > 0 else x + 6.5
+			cv.draw_rect(Rect2(bx, y + 3, 2.2, 5.5), _tint(Color(0.85, 0.65, 0.1), e))
+			cv.draw_rect(Rect2(x + 1.5, y, 4, 3.5), _tint(Color(0.55, 0.6, 0.5), e))
+			cv.draw_rect(Rect2(x + (4 if e.facing > 0 else 1.5), y + 1, 1.5, 1), Color(1, 0.2, 0.15))
+			var gun := Vector2(x + 3.5, y + 5.5)
+			var aim := (player.center() - gun).normalized()
+			cv.draw_line(gun, gun + aim * 6.0, Color(0.15, 0.15, 0.18), 1.4)
+			if e.burst > 0: cv.draw_circle(gun + aim * 6.5, 1.2, Color(1, 0.6, 0.3, 0.8))
+	if e.hp < e.max_hp:
+		var w := float(e.w)
+		cv.draw_rect(Rect2(x, y - 2.5, w, 0.8), Color(0, 0, 0, 0.6))
+		cv.draw_rect(Rect2(x, y - 2.5, w * e.hp / e.max_hp, 0.8), Color(0.9, 0.2, 0.2))
+
+func _draw_hud() -> void:
+	var vs := hud.size
+	# 표지판·출구 글씨는 화면 좌표로 (작은 글씨가 뭉개지지 않게)
+	var origin := cam.get_screen_center_position() - vs * 0.5
+	for s in stage.signs:
+		var sp: Vector2 = Vector2(s[0], s[1]) * CELL - origin
+		if sp.x > -400 and sp.x < vs.x + 50:
+			hud.draw_multiline_string(font, sp, s[2], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, -1, Color(1, 1, 1, 0.6))
+	var ep: Vector2 = (stage.exit_rect.position + Vector2(0, -4)) * CELL - origin
+	hud.draw_string(font, ep, "출구", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.6, 1, 1))
+	if flash > 0:
+		hud.draw_rect(Rect2(Vector2.ZERO, vs), Color(1, 0.85, 0.6, flash))
+	# 체력
+	hud.draw_rect(Rect2(20, 20, 260, 22), Color(0, 0, 0, 0.6))
+	var hpf := player.hp / player.max_hp
+	hud.draw_rect(Rect2(22, 22, 256 * hpf, 18), Color(0.85, 0.2, 0.2).lerp(Color(0.3, 0.85, 0.35), hpf))
+	hud.draw_string(font, Vector2(28, 37), "체력 %d" % int(ceil(player.hp)), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+	if player.burn > 0:
+		hud.draw_string(font, Vector2(290, 37), "불붙음! 물에 뛰어드세요", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 0.6, 0.2))
+	# 무기
+	for i in WEAPONS.size():
+		var r := Rect2(20 + i * 130, 52, 122, 30)
+		var on: bool = i == player.weapon
+		hud.draw_rect(r, Color(0.15, 0.17, 0.22, 0.85) if not on else (WEAPONS[i].color as Color).darkened(0.35))
+		hud.draw_rect(r, (WEAPONS[i].color as Color) if on else Color(1, 1, 1, 0.15), false, 2.0)
+		hud.draw_string(font, r.position + Vector2(8, 21), "%d %s" % [i + 1, WEAPONS[i].name], HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+	var alive_n := 0
+	for e in enemies:
+		if e.alive: alive_n += 1
+	hud.draw_string(font, Vector2(vs.x - 300, 37), "처치 %d   남은 적 %d   %d초" % [kills, alive_n, int(time)], HORIZONTAL_ALIGNMENT_LEFT, -1, 18)
+	# 진행 막대
+	var prog := clampf(player.x / stage.exit_rect.position.x, 0, 1)
+	hud.draw_rect(Rect2(vs.x - 300, 48, 260, 6), Color(1, 1, 1, 0.15))
+	hud.draw_rect(Rect2(vs.x - 300, 48, 260 * prog, 6), Color(0.5, 1, 1, 0.7))
+	if msg_t > 0 and msg != "":
+		var fs := 34
+		var sz := font.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var pos := Vector2((vs.x - sz.x) * 0.5, vs.y * 0.32)
+		hud.draw_rect(Rect2(pos - Vector2(20, fs + 6), sz + Vector2(40, 22)), Color(0, 0, 0, 0.55))
+		hud.draw_string(font, pos, msg, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	if show_perf:
+		hud.draw_string(font, Vector2(20, vs.y - 20), "%d fps · 활동 칸 %d · 알갱이 %d · 탄 %d · 강체 %d" % [Engine.get_frames_per_second(), sim.get_active_cells(), sim.get_particle_count(), shots.list.size(), sim.get_body_count()], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.7))
+	if paused:
+		hud.draw_string(font, Vector2(vs.x * 0.5 - 50, vs.y * 0.5), "멈춤 (P)", HORIZONTAL_ALIGNMENT_LEFT, -1, 30)
