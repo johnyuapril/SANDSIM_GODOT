@@ -83,7 +83,7 @@ jobs:
           unzip -q godot.zip && mv Godot_v${GODOT_VER}-stable_linux.x86_64 godot
           curl -sL -o t.tpz https://github.com/godotengine/godot-builds/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_export_templates.tpz
           T=~/.local/share/godot/export_templates/${GODOT_VER}.stable; mkdir -p $T
-          unzip -q -j t.tpz templates/android_debug.apk templates/android_release.apk templates/version.txt -d $T
+          unzip -q -j t.tpz templates/android_debug.apk templates/android_release.apk templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe templates/version.txt -d $T
           ls $T
       # 서명 키는 실행마다 바뀌면 휴대폰에서 "업데이트" 설치가 안 되므로 캐시에 보관해 계속 같은 키를 쓴다
       - uses: actions/cache@v4
@@ -119,10 +119,18 @@ jobs:
           ../godot --headless --export-debug "Android" ../build/sandsim.apk
           ls -la ../build
           test -s ../build/sandsim.apk
+      - name: 윈도우 실행 파일 내보내기
+        run: |
+          mkdir -p build/win
+          cd project
+          ../godot --headless --export-release "Windows" ../build/win/sandsim.exe
+          ls -la ../build/win
+          test -s ../build/win/sandsim.exe
+          cd ../build/win && zip -q -r ../sandsim_windows.zip . && ls -la ..
       - name: 릴리스에 올리기
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest build/sandsim.apk --title "모래 시뮬 APK (최신)" --latest --target "$GITHUB_SHA" \
-            --notes "휴대폰에서 sandsim.apk를 눌러 받은 뒤 설치하세요. 커밋 ${GITHUB_SHA::7}에서 자동으로 만든 디버그 빌드입니다."
+          gh release create latest build/sandsim.apk build/sandsim_windows.zip --title "모래 시뮬 (최신: 안드로이드 APK·윈도우)" --latest --target "$GITHUB_SHA" \
+            --notes "휴대폰: sandsim.apk를 받아 설치. PC(윈도우): sandsim_windows.zip을 받아 풀고 sandsim.exe 실행. 커밋 ${GITHUB_SHA::7}에서 자동으로 만든 디버그 빌드입니다."
