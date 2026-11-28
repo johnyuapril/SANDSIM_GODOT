@@ -9,6 +9,7 @@
 //  3) 픽셀아트: 점 격자에 맞추고, 6색 제한, 색 경계는 실루엣과 같은 모양(안쪽으로 겹친 혀)
 // 쓰는 셰이더에서: #include 하고 pf_mat(물질 그림)·pf_field(불 바탕)·pf_fire_id를 넘긴 뒤
 // pf_flame(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME) → vec4 (rgb = 색, a = 1이면 불꽃)
+// 반복문 안에서 읽으므로 texture() 대신 textureLod(…, 0.0) — Windows(ANGLE/D3D)에서 셰이더가 실패하지 않게
 // pf_fire_at(UV): 그 칸이 불인지 / pf_glow(UV, px): 둘레 불빛 세기(지형을 주황으로 물들일 때)
 
 uniform float pf_len : hint_range(2.0, 40.0) = 22.0;      // 가장 큰 불의 불길 높이(칸)
@@ -45,7 +46,7 @@ uniform sampler2D pf_mat : filter_nearest;    // R = 물질 번호, G = 타는 �
 uniform sampler2D pf_field : filter_linear;   // 불 바탕(SandWorld.get_fire_field_texture): R = 바탕, G = 아래·옆 가까운 가장 센 바탕
 uniform int pf_fire_id = -1;
 float pf_fire_at(vec2 uv) {
-	vec4 m = texture(pf_mat, uv);
+	vec4 m = textureLod(pf_mat, uv, 0.0);
 	return (int(m.r * 255.0 + 0.5) == pf_fire_id || m.g > 0.0) ? 1.0 : 0.0;
 }
 float pf_glow(vec2 uv, vec2 px) {
@@ -53,7 +54,7 @@ float pf_glow(vec2 uv, vec2 px) {
 	for (int i = 0; i < 8; i++) {
 		float a = float(i) * 0.785398;
 		vec2 d = vec2(cos(a), sin(a));
-		g += texture(pf_field, uv + d * px * 4.0).r + texture(pf_field, uv + d * px * 9.0).r * 0.6;
+		g += textureLod(pf_field, uv + d * px * 4.0, 0.0).r + textureLod(pf_field, uv + d * px * 9.0, 0.0).r * 0.6;
 	}
 	return clamp(g / 8.0, 0.0, 1.0);
 }
@@ -70,7 +71,7 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	vec2 cell = view_pos + uv * view_size;
 	vec2 q = (floor(cell * pf_dots) + 0.5) / pf_dots;          // 세밀한 점 격자(칸당 pf_dots)
 	vec2 quv = (q - view_pos) / view_size;
-	if (texture(pf_field, quv).g <= pf_min * 0.8) return vec4(0.0);   // 아래·옆에 불이 없으면 바로 끝
+	if (textureLod(pf_field, quv, 0.0).g <= pf_min * 0.8) return vec4(0.0);   // 아래·옆에 불이 없으면 바로 끝
 	float t = floor(time * pf_fps) / pf_fps * pf_rise;
 	// 큰 혀: 가로로 크게 출렁이는 높이(불길 높이 정도의 폭)
 	float lobe = 1.0 - pf_lobe * pf_noise(vec2(q.x / (pf_len * 0.45), t * 0.5));
@@ -84,7 +85,7 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 			+ (pf_noise(vec2(q.x * 0.25 + 3.0, (q.y + h * 0.5) * 0.22 + t * 2.2)) - 0.5) * pf_wiggle * min(h, 8.0);
 		vec2 p = quv + vec2(-sway * px.x, h * px.y);
 		float e = h * pf_taper * px.x;                              // 침식 폭: 높을수록 바탕 가장자리를 더 깎는다
-		float m = min(texture(pf_field, p).r, min(texture(pf_field, p - vec2(e, 0.0)).r, texture(pf_field, p + vec2(e, 0.0)).r));
+		float m = min(textureLod(pf_field, p, 0.0).r, min(textureLod(pf_field, p - vec2(e, 0.0), 0.0).r, textureLod(pf_field, p + vec2(e, 0.0), 0.0).r));
 		if (m > pf_min) heat = max(heat, pow((m - pf_min) / (1.0 - pf_min), pf_shape) * fall);
 	}
 	if (heat <= 0.0) return vec4(0.0);

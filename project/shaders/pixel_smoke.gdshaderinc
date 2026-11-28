@@ -19,13 +19,13 @@ vec4 ps_smoke(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	// 비틀기: 위로 흐르는 큰 노이즈 두 개로 읽는 자리를 옮긴다
 	vec2 w = vec2(pf_noise(vec2(q.x * 0.18, q.y * 0.18 + t * ps_drift)), pf_noise(vec2(q.x * 0.18 + 17.0, q.y * 0.18 + t * ps_drift + 9.0))) - 0.5;
 	vec2 quv = (q + w * ps_warp * 2.0 - view_pos) / view_size;
-	vec4 g = texture(ps_field, quv);
+	vec4 g = textureLod(ps_field, quv, 0.0);
 	if (g.a <= 0.003) return vec4(0.0);
 	float n = pf_noise(vec2(q.x * 0.28, q.y * 0.28 + t * ps_drift * 2.0)) * 0.7 + pf_noise(vec2(q.x * 0.7, q.y * 0.7 + t * ps_drift * 3.0)) * 0.3;
 	float v = g.a * ps_thick + (n - 0.5) * ps_puff;
 	if (v < 0.2) return vec4(0.0);
-	float up = texture(ps_field, quv - vec2(0.0, px.y * 2.0)).a;
-	float dn = texture(ps_field, quv + vec2(0.0, px.y * 2.0)).a;
+	float up = textureLod(ps_field, quv - vec2(0.0, px.y * 2.0), 0.0).a;
+	float dn = textureLod(ps_field, quv + vec2(0.0, px.y * 2.0), 0.0).a;
 	float shade = 1.0;
 	if (up < g.a * 0.75) shade = 1.0 + ps_light;
 	else if (dn < g.a * 0.75) shade = 1.0 - ps_light;
@@ -34,4 +34,4 @@ vec4 ps_smoke(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	if (v > 0.7) a = 0.88;
 	return vec4(g.rgb * shade, a);
 }
-float ps_is_gas_cell(vec2 uv) { return texture(ps_field, uv).a > 0.0 ? 1.0 : 0.0; }
+float ps_is_gas_cell(vec2 uv) { return textureLod(ps_field, uv, 0.0).a > 0.0 ? 1.0 : 0.0; }

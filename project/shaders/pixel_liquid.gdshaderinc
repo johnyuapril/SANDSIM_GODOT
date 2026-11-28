@@ -16,7 +16,7 @@ uniform float pl_wave : hint_range(0.0, 2.0) = 1.0;      // 물결 세기
 uniform float pl_shine : hint_range(0.0, 1.0) = 0.3;     // 속 빛줄기
 
 int pl_index(vec2 uv) {
-	int id = int(texture(pf_mat, uv).r * 255.0 + 0.5);
+	int id = int(textureLod(pf_mat, uv, 0.0).r * 255.0 + 0.5);
 	for (int i = 0; i < 8; i++) { if (i < pl_n && pl_ids[i] == id) return i; }
 	return -1;
 }
