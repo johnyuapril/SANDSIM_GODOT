@@ -138,6 +138,16 @@ bool pl_gas_cell(vec2 c) {   // c = 칸 uv. 기체나 빈 칸이고 바로 위�
 	for (int i = 0; i < 12; i++) { if (i < pl_gas_n && pl_gas_ids[i] == id) g = true; }
 	return g;
 }
+// 액체 속에 갇힌 기체 칸인가: 위가 액체(또는 위가 기포이고 그 위가 액체)이고, 왼쪽이나 오른쪽도 액체(또는 기포).
+// 공중에 떨어지는 물방울 바로 밑의 증기 칸처럼 위만 액체인 칸은 기포가 아니다
+bool pl_bubble_cell(vec2 cuv, vec2 px) {
+	if (!pl_gas_cell(cuv)) return false;
+	vec2 up1 = cuv - vec2(0.0, px.y);
+	bool upL = pl_index(up1) >= 0 || (pl_gas_cell(up1) && pl_index(up1 - vec2(0.0, px.y)) >= 0);
+	if (!upL) return false;
+	vec2 l = cuv - vec2(px.x, 0.0), r = cuv + vec2(px.x, 0.0);
+	return pl_index(l) >= 0 || pl_index(r) >= 0 || (pl_gas_cell(l) && pl_index(l - vec2(0.0, px.y)) >= 0) || (pl_gas_cell(r) && pl_index(r - vec2(0.0, px.y)) >= 0);
+}
 // 돌려주는 값: 0 없음, 1 테두리, 2 속, 3 반짝 점
 float pl_gas_bubble(vec2 q, vec2 view_pos, vec2 view_size, vec2 px) {
 	if (pl_fizz_count <= 0.0) return 0.0;
@@ -148,9 +158,7 @@ float pl_gas_bubble(vec2 q, vec2 view_pos, vec2 view_size, vec2 px) {
 			vec2 cc = c0 + vec2(float(ox), float(oy));
 			vec2 cuv = (cc + 0.5 - view_pos) / view_size;
 			if (!pl_gas_cell(cuv)) continue;
-			// 위가 액체(또는 위가 기포이고 그 위가 액체)여야 액체 속 기포. 수면 위 빈 칸은 옆에 액체가 있어도 아님
-			vec2 up1 = cuv - vec2(0.0, px.y);
-			if (pl_index(up1) < 0 && !(pl_gas_cell(up1) && pl_index(up1 - vec2(0.0, px.y)) >= 0)) continue;
+			if (!pl_bubble_cell(cuv, px)) continue;
 			float hx = pf_hash(vec2(cc.x, 5.0));
 			if (pl_fizz_count < 1.0 && hx > pl_fizz_count) continue;   // 1 미만: 세로 줄마다 일부만
 			for (int k = 0; k < 3; k++) {
@@ -188,6 +196,18 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 		// 바로 아래가 액체 수면이면, 물결이 솟을 때 아랫점 줄을 액체로 채운다
 		int below = pl_index(uv + vec2(0.0, px.y));
 		if (below < 0 || upper) return vec4(0.0);
+		{   // 아래가 떨어지는 물방울이면 물결·반짝 점을 얹지 않는다(방울이 + 모양으로 보이지 않게)
+			vec2 bu = uv + vec2(0.0, px.y);
+			if (pl_index(bu - vec2(px.x, 0.0)) != below && pl_index(bu + vec2(px.x, 0.0)) != below && pl_index(bu + vec2(0.0, px.y)) < 0) {
+				// 큰 방울이면 위로 꼬리 한 점(떨어지며 늘어진 모양)
+				vec2 cb = view_pos + bu * view_size;
+				float hs = pf_hash(vec2(floor(cb.x), 3.1));
+				int col1 = int(step(0.5, pf_hash(vec2(floor(cb.x), 8.3))));
+				int dx = fract(cell.x) < 0.5 ? 0 : 1;
+				if (hs >= 0.75 && dx == col1 && pl_style[below] != 5) return vec4(mix(min(pl_cols[below] * 1.6 + 0.1, vec3(1.0)), bg, 0.45), 1.0);
+				return vec4(0.0);
+			}
+		}
 		// 수면 위로 한 점 솟은 반짝 토막(가끔)
 		if (pf_noise(vec2(floor(cell.x) * 0.22 + t * 0.5, 3.0)) > 0.8 && pf_noise(vec2(floor(cell.x) * 0.7 - t * 0.3, 9.0)) > 0.55) return vec4(mix(pl_cols[below] * 1.8, vec3(1.0), 0.45), 1.0);
 		float wb = pl_wave_at(q.x, pl_surf_run(uv + vec2(0.0, px.y), px), t);
@@ -195,6 +215,28 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 			return vec4(mix(pl_cols[below] * 1.45, vec3(1.0), 0.25), 1.0);
 		}
 		return vec4(0.0);
+	}
+	// 떨어지는 물방울(위가 빈 칸이고 좌우에 같은 액체가 없는 칸): 네모 칸 대신 크기가 제각각인 방울 모양.
+	// 크기는 세로 줄마다 정해져(방울은 곧게 떨어지므로) 떨어지는 동안 바뀌지 않는다
+	{
+		int upid = int(textureLod(pf_mat, uv - vec2(0.0, px.y), 0.0).r * 255.0 + 0.5);
+		bool airUp = upid == pf_air_id;
+		bool sideL = pl_index(uv - vec2(px.x, 0.0)) == li, sideR = pl_index(uv + vec2(px.x, 0.0)) == li;
+		bool below = pl_index(uv + vec2(0.0, px.y)) >= 0;
+		if (airUp && !sideL && !sideR && !below && pl_style[li] != 5) {
+			float hs = pf_hash(vec2(floor(cell.x), 3.1));
+			int dx = fract(cell.x) < 0.5 ? 0 : 1;
+			int dy = upper ? 0 : 1;
+			bool on;
+			int col1 = int(step(0.5, pf_hash(vec2(floor(cell.x), 8.3))));
+			if (hs < 0.4) on = dy == 1 && dx == col1;          // 작은 방울: 한 점
+			else if (hs < 0.75) on = dx == col1;               // 보통: 세로로 길쭉한 두 점
+			else on = true;                                    // 큰 방울: 한 칸 가득 + 위 칸에 꼬리 한 점
+			if (!on) return vec4(bg, 1.0);
+			vec3 dc = min(pl_cols[li] * 1.6 + 0.1, vec3(1.0));
+			if (dy == 0 && (hs < 0.75 || dx == col1)) dc = min(pl_cols[li] * 2.0 + 0.25, vec3(1.0));   // 윗점이 반짝
+			return vec4(mix(dc, bg, pl_clear[li] * 0.3), 1.0);
+		}
 	}
 	// 수면에서 몇 칸 아래인가
 	float depth = 0.0;
@@ -242,7 +284,7 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	}
 	col = mix(plain, col, pur);
 	// 기포(수포): 깊은 곳에서 떠올라 수면에서 터진다. 물은 작은 점, 산성은 꼬리 달린 작은 기포, 점액은 큰 둥근 방울
-	if ((st == 0 || st == 4) && pur > 0.5) {
+	if (st == 4 && pur > 0.5) {   // 점액만 큰 방울 무늬(물의 지어낸 수포는 뺌: 기포는 엔진 기체 칸으로만)
 		float rad = st == 4 ? 2.6 : 0.6;
 		float cw = st == 4 ? 22.0 : 9.0;
 		float sp = st == 4 ? 2.5 : (st == 1 ? 6.0 : 4.0);

@@ -9,7 +9,7 @@
   {"id":"oil","name":"기름","kind":"liquid","dens":2,"color":[132,98,44],"flow":4,"burn":{"ignite":0.55,"hp":[60,110],"to":"air","smoke":0.04},"grav":0.5,"coh":0.3,"tens":0.25,"visc":0.2},
   {"id":"acid","name":"산","kind":"liquid","dens":4.3,"color":[126,232,64],"flow":5,"conduct":true,"grav":0.6,"coh":0.22,"tens":0.3,"visc":0.1},
   {"id":"fire","name":"불꽃","kind":"fire","dens":0.2,"color":[255,140,40],"life":[8,20]},
-  {"id":"steam","name":"증기","kind":"gas","dens":0.3,"color":[188,198,214],"life":[160,360],"expireTo":"water","expireP":0.3,"gas":{"diffuse":0.08,"fade":0.15,"lift":0.3,"jitter":1.2,"split":0.02}},
+  {"id":"steam","name":"증기","kind":"gas","dens":0.3,"color":[188,198,214],"life":[160,360],"expireTo":"water","expireP":0.1,"gas":{"diffuse":0.08,"fade":0.15,"lift":0.3,"jitter":1.2,"split":0.02}},
   {"id":"smoke","name":"연기","kind":"gas","dens":0.6,"color":[150,146,142],"life":[320,560],"gas":{"diffuse":0,"fade":0.15,"lateral":0.25,"split":0}},
   {"id":"ice","name":"얼음","kind":"static","dens":3.6,"color":[168,218,246],"dur":4,"loose":"iceshard","heatTo":"water","heatP":0.12,"crack":0.35,"grip":0.25},
   {"id":"iceshard","name":"얼음조각","kind":"powder","dens":3.6,"color":[208,236,252],"dur":1,"heatTo":"water","heatP":0.18,"grip":0.4},
@@ -29,6 +29,7 @@
   {"id":"lavarock","name":"용암석","kind":"static","dens":10,"color":[58,50,52],"dur":6,"loose":"gravel","tags":["corrode_slow"]},
   {"id":"fizz","name":"기포","kind":"liquid","dens":0.5,"flow":1,"rise":0.12,"color":[200,230,170]},
   {"id":"lavacrust","name":"뜬 용암석","kind":"powder","dens":7,"color":[44,36,38],"dur":3,"tags":["corrode_slow"],"grav":0.8},
+  {"id":"coolcrust","name":"식은 뜬 용암석","kind":"powder","dens":7,"color":[52,46,48],"dur":3,"tags":["corrode_slow"],"grav":0.8},
   {"id":"fgas2","name":"가연성 가스 B","kind":"gas","dens":0.5,"color":[176,170,84],"life":[500,800],"burn":{"ignite":0.9,"hp":[1,2],"to":"air","explode":{"r":2,"p":1}},"gas":{"diffuse":0.04,"fade":0.04,"prob":[50,100,100,90]}},
   {"id":"soot","name":"매연","kind":"gas","dens":0.6,"color":[124,118,112],"life":[620,780],"gas":{"diffuse":0,"fade":0.15,"split":0}},
   {"id":"acidgas","name":"산 가스","kind":"gas","dens":0.8,"color":[150,200,90],"life":[400,500],"burn":{"ignite":0.9,"hp":[1,2],"to":"air"}}

@@ -102,7 +102,7 @@ void fragment() {
 		// 액체 속에 갇힌 기체·빈 칸(산이 녹이며 생긴 연기 등)은 회색 연기가 아니라 그 액체 속 기포로 그린다.
 		// 기포 모양은 둘레 액체 칸이 그리고(pl_gas_bubble), 이 칸 자체는 위 액체 색에 기포 속 색을 입힌다
 		bool fizz = false;
-		if ((gas > 0.5 || air > 0.5) && !body) {
+		if ((gas > 0.5 || air > 0.5) && !body && pl_bubble_cell(UV, TEXTURE_PIXEL_SIZE)) {
 			// 둘레(위·옆·아래·두 칸 위) 액체 칸의 색을 빌려 온다: 기포끼리 붙어 있어도 엔진 색 덩어리로 보이지 않게
 			vec2 px1 = TEXTURE_PIXEL_SIZE;
 			vec2 offs[5] = vec2[](vec2(0.0, -px1.y), vec2(-px1.x, 0.0), vec2(px1.x, 0.0), vec2(0.0, px1.y), vec2(0.0, -2.0 * px1.y));
