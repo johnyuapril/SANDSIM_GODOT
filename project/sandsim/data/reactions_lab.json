@@ -4,7 +4,7 @@
   {"a":"acid","b":"[corrode]","oa":"air","ob":"smoke","p":0.012,"name":"산이 녹이며 소모됨"},
   {"a":"acid","b":"[corrode_slow]","oa":"acid","ob":"smoke","p":0.0045,"name":"산이 바위를 천천히 녹임"},
   {"a":"acid","b":"[corrode_slow]","oa":"acid","ob":"fizz","p":0.0015,"name":"산이 바위를 녹이며 기포가 남(녹이는 양의 1/4)"},
-  {"a":"fizz","b":"air","oa":"smoke","ob":"air","p":0.5,"name":"기포가 수면 밖으로 나가 연기가 됨"},
+  {"a":"fizz","b":"air","oa":"acidgas","ob":"air","p":0.5,"name":"기포가 수면 밖으로 나가 산 가스(초록, 불붙음)가 됨"},
   {"a":"acid","b":"ice","oa":"acid","ob":"water","p":0.03,"name":"산이 얼음을 녹임"},
   {"a":"acid","b":"water","oa":"water","ob":"acid","p":0.2,"name":"산과 물이 섞임","swap":true},
   {"a":"water","b":"ice","oa":"ice","ob":"ice","p":0.0015,"name":"얼음이 물을 얼림"},

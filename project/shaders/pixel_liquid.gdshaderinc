@@ -130,11 +130,11 @@ vec4 pl_mix_color(sampler2D etex, vec2 uv, vec2 px) {
 // 중간에 사라지지 않고, 녹이는 게 없으면 기포도 없다.
 uniform int pl_gas_n = 0;
 uniform int pl_gas_ids[12];
-uniform float pl_fizz_size : hint_range(0.5, 3.0) = 0.78;    // 기포 반지름(칸)
-uniform float pl_fizz_count : hint_range(0.0, 3.0) = 1.0;   // 기체 칸 하나당 기포 수(1 미만이면 일부만)
+uniform float pl_fizz_size : hint_range(0.5, 3.0) = 0.8;    // 기포 반지름(칸)
+uniform float pl_fizz_count : hint_range(0.0, 3.0) = 0.56;   // 기체 칸 하나당 기포 수(1 미만이면 일부만)
 bool pl_gas_cell(vec2 c) {   // c = 칸 uv. 기체나 빈 칸이고 바로 위가 액체(= 액체 속에 갇힌 기체)
 	int id = int(textureLod(pf_mat, c, 0.0).r * 255.0 + 0.5);
-	bool g = id == pf_air_id;
+	bool g = false;   // 빈 칸(공기)은 기포로 보지 않는다: 액체가 움직이며 한 프레임 생겼다 메워지는 빈 칸이 기포로 깜빡이지 않게
 	for (int i = 0; i < 12; i++) { if (i < pl_gas_n && pl_gas_ids[i] == id) g = true; }
 	return g;
 }
@@ -159,8 +159,10 @@ float pl_gas_bubble(vec2 q, vec2 view_pos, vec2 view_size, vec2 px) {
 			vec2 cuv = (cc + 0.5 - view_pos) / view_size;
 			if (!pl_gas_cell(cuv)) continue;
 			if (!pl_bubble_cell(cuv, px)) continue;
-			float hx = pf_hash(vec2(cc.x, 5.0));
-			if (pl_fizz_count < 1.0 && hx > pl_fizz_count) continue;   // 1 미만: 세로 줄마다 일부만
+			// 기포마다 엔진이 붙인 고정 번호(물질 그림 B, 1~255). 자리를 옮겨도 따라가므로 크기·보일지가 깜빡이지 않는다
+			float tag = textureLod(pf_mat, cuv, 0.0).b;
+			float hx = tag > 0.0 ? fract(tag * 255.0 * 0.6180339) : pf_hash(vec2(cc.x, 5.0));
+			if (pl_fizz_count < 1.0 && hx > pl_fizz_count) continue;   // 1 미만: 일부 기포만
 			for (int k = 0; k < 3; k++) {
 				if (float(k) >= ceil(pl_fizz_count)) break;
 				vec2 off = k == 0 ? vec2(0.0) : (k == 1 ? vec2(-1.6, 1.3) : vec2(1.5, 2.2));

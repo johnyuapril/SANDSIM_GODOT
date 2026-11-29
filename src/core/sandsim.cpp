@@ -940,6 +940,7 @@ bool World::underSurface(int j) {
 // 갇혀 멈추지 않는다. 가끔 옆으로 흔들린다. 수면 밖 공기와 만나면 반응표가 연기로 바꾼다
 void World::bubbleStep(int i, int x, int y, int m) {
 	wake(x, y);
+	if (life[i] == 0) life[i] = (uint16_t)(1 + trunc32(rnd() * 254.0));   // 기포마다 고정 번호(1~255): 셰이더가 크기·보일지(수 < 1)를 깜빡임 없이 정하게(자리를 바꿔도 따라감)
 	if (y == 0) { setCell(x, y, AIR); return; }
 	if (rnd() >= riseOf[m]) return;
 	const int s0 = rnd() < 0.5 ? -1 : 1;
