@@ -30,6 +30,7 @@ struct MatTable {
 	std::vector<std::vector<std::string>> tags;
 	std::vector<std::array<int, 3>> color;
 	uint8_t kindOf[MAXM]; float densOf[MAXM]; uint8_t flowOf[MAXM]; float gravOf[MAXM], flowSpdOf[MAXM], dampOf[MAXM], spreadOf[MAXM];
+	float spanOf[MAXM];   // 고정 물질이 옆으로 혼자 버티는 거리(칸). 0 = 받침(땅·바위처럼 무너지지 않음)
 	float cohOf[MAXM], tensOf[MAXM], viscOf[MAXM], stickOf[MAXM], gripOf[MAXM], slideOf[MAXM], crackOf[MAXM];
 	uint8_t needsO2[MAXM], durOf[MAXM], conductOf[MAXM], hotOf[MAXM], fireTOf[MAXM];
 	int16_t looseOf[MAXM], heatToOf[MAXM], coolToOf[MAXM], burnToOf[MAXM], expireToOf[MAXM];

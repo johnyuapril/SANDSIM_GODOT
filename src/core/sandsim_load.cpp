@@ -19,7 +19,7 @@ static bool build_table(MatTable &T, const JVal &mats, const JVal &rx, int RES, 
 	for (int i = 0; i < MAXM; i++) {
 		T.kindOf[i] = K_NONE; T.densOf[i] = NaN; T.flowOf[i] = 0; T.gravOf[i] = NaN; T.flowSpdOf[i] = NaN; T.dampOf[i] = NaN; T.spreadOf[i] = NaN;
 		T.cohOf[i] = NaN; T.tensOf[i] = NaN; T.viscOf[i] = NaN; T.stickOf[i] = NaN; T.gripOf[i] = NaN; T.slideOf[i] = NaN; T.crackOf[i] = NaN;
-		T.needsO2[i] = 0; T.durOf[i] = 0; T.conductOf[i] = 0; T.hotOf[i] = 0; T.fireTOf[i] = 70;
+		T.needsO2[i] = 0; T.durOf[i] = 0; T.spanOf[i] = 0; T.conductOf[i] = 0; T.hotOf[i] = 0; T.fireTOf[i] = 70;
 		T.looseOf[i] = -1; T.heatToOf[i] = -1; T.coolToOf[i] = -1; T.burnToOf[i] = -1; T.expireToOf[i] = -1;
 		T.heatPOf[i] = NaN; T.quenchOf[i] = NaN; T.igniteOf[i] = NaN; T.smokeOf[i] = NaN; T.expirePOf[i] = NaN;
 		T.ignCOf[i] = 0; T.sweepOf[i] = 5; T.explR[i] = 0; T.explP[i] = 0;
@@ -61,7 +61,7 @@ static bool build_table(MatTable &T, const JVal &mats, const JVal &rx, int RES, 
 			const std::string id = m.str("id"); for (auto &q : FT) if (id == q.first) T.fireTOf[i] = (uint8_t)q.second;
 			if (m.has("fireT")) T.fireTOf[i] = (uint8_t)m.num("fireT", 70);
 		}
-		T.crackOf[i] = (float)m.num("crack", 0);
+		T.crackOf[i] = (float)m.num("crack", 0); T.spanOf[i] = (float)m.num("span", 0);
 		T.durOf[i] = (uint8_t)m.num("dur", 0); T.looseOf[i] = m.has("loose") ? MID(m.str("loose")) : -1;
 		T.heatToOf[i] = m.has("heatTo") ? MID(m.str("heatTo")) : -1; T.heatPOf[i] = (float)m.num("heatP", 0);
 		T.quenchOf[i] = (float)m.num("quench", 0); T.conductOf[i] = m.flag("conduct"); T.hotOf[i] = m.flag("hot"); T.coolToOf[i] = m.has("coolTo") ? MID(m.str("coolTo")) : -1;

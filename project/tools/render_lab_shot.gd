@@ -23,7 +23,7 @@ func _init() -> void:
 		if a.begins_with("at="): AT = [int(a.substr(3))]
 		if a.begins_with("rng="):
 			var r: PackedStringArray = a.substr(4).split("-")
-			AT = range(int(r[0]), int(r[1]) + 1)
+			AT = range(int(r[0]), int(r[1]) + 1, int(r[2]) if r.size() > 2 else 1)
 	lab = load("res://render_lab.tscn").instantiate()
 	root.add_child(lab)
 	physics_frame.connect(_tick)
