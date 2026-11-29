@@ -220,11 +220,20 @@ func _help() -> void:
 
 func _build_ui() -> void:
 	var ui := CanvasLayer.new(); add_child(ui)
+	# 오른쪽 설정창: 슬라이더가 많아 창 높이를 넘으므로 마우스 휠로 내려 보는 스크롤 창에 넣는다
+	var scroll := ScrollContainer.new()
+	scroll.position = Vector2(GW * SC + 30, 10)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var fit := func() -> void:
+		var vs := get_viewport().get_visible_rect().size
+		scroll.size = Vector2(max(330.0, vs.x - scroll.position.x - 10.0), max(100.0, vs.y - 20.0))
+	fit.call()
+	get_viewport().size_changed.connect(fit)
+	ui.add_child(scroll)
 	var box := VBoxContainer.new()
-	box.position = Vector2(GW * SC + 30, 10)
 	box.custom_minimum_size = Vector2(310, 0)
 	box.add_theme_constant_override("separation", 4)
-	ui.add_child(box)
+	scroll.add_child(box)
 	var row: HBoxContainer
 	for name in SCENES:
 		if not name[0].is_valid_int():
