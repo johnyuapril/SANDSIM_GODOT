@@ -12,7 +12,8 @@ const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발
 	"연기", "9 모닥불 연기", "10 증기와 독가스",
 	"동굴", "11 횃불·화로·모닥불"]
 const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost"]
-const LIQUIDS := [["water", 0.35], ["oil", 0.1], ["acid", 0.3], ["slime", 0.15], ["blood", 0.1], ["poison", 0.25], ["lava", 0.0]]
+# 이름, 비침(투명도: 물 가장 맑음 > 산성 > 점액 > 독 > 기름 > 피 > 용암 불투명), 그리는 방식(pl_style)
+const LIQUIDS := [["water", 0.5, 0], ["oil", 0.12, 6], ["acid", 0.38, 1], ["slime", 0.26, 4], ["blood", 0.05, 3], ["poison", 0.16, 2], ["lava", 0.0, 5]]
 const SLIDERS := [
 	["pf_len", "혀 높이(칸)", 2.0, 60.0, 28.0],
 	["pf_tsize", "혀 자리 폭(칸)", 1.0, 16.0, 8.0],
@@ -40,7 +41,7 @@ const SLIDERS := [
 	["pf_rise", "움직임 빠르기", 0.0, 3.0, 1.0],
 	["pf_fps", "초당 바뀜", 6.0, 60.0, 24.0],
 	["pf_dots", "한 칸에 점 수", 1.0, 8.0, 1.0],
-	["pl_wave", "물결 세기", 0.0, 2.0, 1.0],
+	["pl_wave", "물결 세기", 0.0, 2.0, 0.0],
 	["pl_shine", "물속 빛줄기", 0.0, 1.0, 0.3],
 	["ps_thick", "연기 진하기", 0.2, 6.0, 3.2],
 	["ps_puff", "연기 몽글몽글", 0.0, 1.0, 0.45],
@@ -83,7 +84,7 @@ void fragment() {
 		vec2 cellp = floor(view_pos + UV * view_size);
 		float rn = pf_noise(cellp * 0.05) * 0.7 + pf_noise(cellp * 0.15 + 9.0) * 0.3;
 		vec3 bg = mix(vec3(0.045, 0.045, 0.07), mix(vec3(0.16, 0.11, 0.08), vec3(0.24, 0.16, 0.11), step(0.55, rn)), backdrop);
-		vec4 liq = pl_liquid(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg);
+		vec4 liq = pl_liquid(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg, TEXTURE);
 		float gas = gas_at(UV);
 		// 타는 연료(나무 등)는 연료 그대로 그리고 불꽃은 그 위 빈 곳에만 — 타는 가지 전체가 네모난 불덩이로 칠해졌다가
 		// 떨어져 나가는 순간 사라지며 번쩍이지 않게. 날리는 불 알갱이 칸만 빈 곳으로 본다
@@ -158,16 +159,18 @@ func _ready() -> void:
 	sim.fire_field_id = sim.material_id("fire")
 	sim.fire_field_min = 0.4
 	sim.fire_field_keep = 0.88   # 불 바탕을 여러 프레임에 걸쳐 섞는다: 불 덩어리 모양이 프레임마다 튀지 않게
-	var ids := PackedInt32Array(); var cols := PackedVector3Array(); var clr := PackedFloat32Array()
+	var ids := PackedInt32Array(); var cols := PackedVector3Array(); var clr := PackedFloat32Array(); var sty := PackedInt32Array()
 	for l in LIQUIDS:
 		var id: int = sim.material_id(l[0])
 		var col: Color = sim.material_info(id).get("color", Color.WHITE)
-		ids.append(id); cols.append(Vector3(col.r, col.g, col.b)); clr.append(l[1])
-	while ids.size() < 8: ids.append(-1); cols.append(Vector3.ZERO); clr.append(0.0)
+		ids.append(id); cols.append(Vector3(col.r, col.g, col.b)); clr.append(l[1]); sty.append(l[2])
+	while ids.size() < 8: ids.append(-1); cols.append(Vector3.ZERO); clr.append(0.0); sty.append(0)
 	P("pl_n", LIQUIDS.size())
 	P("pl_ids", ids)
 	P("pl_cols", cols)
 	P("pl_clear", clr)
+	P("pl_style", sty)
+	P("pl_water_col", sim.material_info(sim.material_id("water")).get("color", Color(0.15, 0.36, 0.8)))
 	P("pl_lava_id", sim.material_id("lava"))
 	var gids := PackedInt32Array(); var gcols := PackedVector3Array()
 	for gname in GASES:
@@ -239,7 +242,7 @@ var keepers: Array = []   # [x0, y0, x1, y1]: 계속 타도록 나무를 채우�
 func load_scene(n: int) -> void:
 	scene_no = n
 	keepers = []
-	P("amb", 0.32 if n in [11, 13] else 0.55)
+	P("amb", 0.32 if n in [11, 13, 15] else 0.55)
 	P("glow", 2.0 if n in [11, 13] else 1.5)
 	P("glow_max", 1.9 if n in [11, 13] else 1.6)
 	sim.clear()
@@ -330,6 +333,19 @@ func load_scene(n: int) -> void:
 			for k in keepers:
 				box(k[0], k[1], k[2], k[3], "wood")
 				sim.ignite((k[0] + k[2]) / 2, k[1], 2)
+		14: # 피에 물 붓기: 피 웅덩이 위로 물이 쏟아져 옅어짐(희석 색), 오른쪽은 산에 물
+			box(40, g - 30, 43, g, "rock"); box(150, g - 30, 153, g, "rock"); box(260, g - 30, 263, g, "rock")
+			box(44, g - 18, 149, g, "blood")
+			box(80, 20, 110, 50, "water")
+			box(154, g - 18, 259, g, "acid")
+			box(190, 20, 220, 50, "water")
+		15: # 액체 모양 비교: 물·산성·독·피·점액·용암 웅덩이(깊이 40칸)
+			var names := ["water", "acid", "poison", "blood", "slime", "lava"]
+			for i in 6:
+				var x0 := 8 + i * 52
+				box(x0, g - 50, x0 + 3, g, "rock")
+				box(x0 + 4, g - 40, x0 + 47, g, names[i])
+			box(320 - 8, g - 50, 320 - 5, g, "rock")
 		10: # 증기와 독가스: 왼쪽은 용암에 물이 떨어져 증기, 오른쪽은 독가스 덩어리
 			box(30, g - 10, 130, g, "lava")
 			box(60, 30, 100, 45, "water")

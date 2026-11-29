@@ -19,6 +19,7 @@ uniform float pf_len : hint_range(2.0, 60.0) = 28.0;      // 센 불의 혀 높�
 uniform float pf_min : hint_range(0.0, 0.8) = 0.4;        // 이보다 옅은 불 바탕은 불길을 세우지 않음(혼자 날리는 알갱이)
 uniform float pf_shape : hint_range(0.0, 2.0) = 0.7;      // 바탕 세기 → 혀 높이 곡선(작을수록 작은 불도 높게)
 uniform float pf_tsize : hint_range(1.0, 16.0) = 8.0;     // 혀 하나 자리 폭(칸): 덩어리 폭 / 이 값 = 혀 개수
+uniform float pf_side : hint_range(0.1, 1.0) = 0.3;     // 좁은 덩어리(옆면·비탈의 한두 칸) 불의 키 비율
 uniform float pf_wide : hint_range(4.0, 120.0) = 40.0;    // 이 폭(칸) 이상이면 넓은 화재(가장 높고 둥근 지붕 모양)
 uniform float pf_width : hint_range(0.2, 1.2) = 0.8;     // 혀 밑동 반폭(자리 폭에 대한 비율)
 uniform float pf_vary : hint_range(0.0, 1.0) = 0.35;      // 혀마다 높이 차이(시간에 따라 오르내림)
@@ -130,7 +131,7 @@ float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 
 	float pers = 0.55 + 0.55 * pf_hash(vec2(j * 7.3 + 1.0, n));
 	float hv = (1.0 - pf_vary * pf_noise(vec2(j * 3.1 + 7.0, t * 1.4))) * (n > 1.0 && abs(rel - 0.5) > 0.2 ? pers : 1.0);
 	// 덩어리가 아주 좁으면(옆면에 한두 칸만 타는 곳) 작은 불: 가는 막대가 높이 솟지 않게
-	float thin = mix(0.3, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
+	float thin = mix(pf_side, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
 	float H = max(1.5, pf_len * mix(0.6, 1.0, size) * env * hv * thin * pow(b, pf_shape));
 	float u = h / H;
 	uo = u;
@@ -142,7 +143,7 @@ float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 
 	float dx = abs(q.x - xc - sway - lean) / max(w, 0.01);
 	return 1.0 - max(dx, u);
 }
-vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
+vec4 pf_flame_top(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	vec2 cell = view_pos + uv * view_size;
 	vec2 q = (floor(cell * pf_dots) + 0.5) / pf_dots;          // 세밀한 점 격자(칸당 pf_dots)
 	vec2 quv = (q - view_pos) / view_size;
@@ -206,7 +207,7 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 		// 다른 물체(바닥 불 위의 타는 나무 기둥 등) 높이에서 덩어리 폭만 한 네모 몸통이 공중에 생긴다
 		float hb0 = h0; bb = b0;
 		float size = clamp(W / pf_wide, 0.0, 1.0);
-		float thin = mix(0.3, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
+		float thin = mix(pf_side, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
 		float Hc = max(1.5, pf_len * mix(0.6, 1.0, size) * thin * pow(bb, pf_shape));
 		float Hb = Hc * pf_body * (0.9 + 0.2 * pf_noise(vec2(3.0, t * 0.9)));
 		float ubd = hb0 / Hb;
@@ -238,6 +239,50 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	}
 	return vec4(0.0);
 }
+// 옆면 불: 타는 물체의 옆면(세로 벽)에 붙어 위로 핥아 오르는 얇은 불. 윗면 불(혀)만 있으면 불이 물체 꼭대기에만
+// 크게 붙어 어색하므로, 옆면에서 타는 칸마다 바깥쪽 몇 칸 두께로 불이 붙고 그 위로 꼬리가 가늘어지며 올라간다
+uniform float pf_side_reach : hint_range(0.0, 6.0) = 2.6;   // 옆면에서 바깥으로 붙는 두께(칸)
+uniform float pf_side_tail : hint_range(1.0, 16.0) = 7.0;   // 타는 옆면 위로 올라가는 꼬리 길이(칸)
+bool pf_burning_at(vec2 c) { vec4 m = textureLod(pf_mat, c, 0.0); return m.g > 0.0 && int(m.r * 255.0 + 0.5) != pf_air_id && int(m.r * 255.0 + 0.5) != pf_fire_id; }
+vec2 pf_side_flame(vec2 q, vec2 view_pos, vec2 view_size, float t) {
+	if (pf_side_reach <= 0.0) return vec2(-1.0, 1.0);
+	float best = -1.0, ub = 1.0;
+	for (int k = 0; k <= 10; k++) {
+		float fk = float(k);
+		if (fk > pf_side_tail) break;
+		float yy = floor(q.y) + fk + 0.5;
+		for (int sd = -1; sd <= 1; sd += 2) {
+			for (int d = 1; d <= 4; d++) {
+				vec2 c = (vec2(floor(q.x) + float(sd * d) + 0.5, yy) - view_pos) / view_size;
+				if (pf_open_at(c)) continue;
+				if (!pf_burning_at(c)) break;
+				// 옆면에서 이 점까지 가로 거리. 위로 갈수록(꼬리) 두께가 줄고, 위로 흐르는 일렁임으로 혀처럼 끊긴다
+				float dd = float(d) - 0.5;
+				float u = fk / pf_side_tail;
+				float lick = 0.55 + 0.9 * pf_noise(vec2(floor(q.x) * 0.3 + float(sd) * 7.0, (q.y + t * 7.0) * 0.28));
+				float reach = pf_side_reach * pow(1.0 - u, 1.2) * lick;
+				float h = 1.0 - dd / max(reach, 0.01);
+				if (h > best) { best = h; ub = mix(0.15, 1.0, u) + dd * 0.08; }
+				break;
+			}
+		}
+	}
+	return vec2(best, ub);
+}
+vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
+	vec4 top = pf_flame_top(uv, px, view_pos, view_size, time);
+	if (top.a > 0.5) return top;
+	vec2 cell = view_pos + uv * view_size;
+	vec2 q = (floor(cell * pf_dots) + 0.5) / pf_dots;
+	float t = floor(time * pf_fps) / pf_fps * pf_rise;
+	vec2 sh = pf_side_flame(q, view_pos, view_size, t);
+	if (sh.x <= 0.0) return top;
+	float f = sh.x * 1.1 + (pf_noise(vec2(q.x * 0.9 + 11.0, q.y * 0.7 + t * 5.0)) - 0.5) * pf_cut;
+	if (f <= 0.0) return top;
+	float c = f * (1.0 + pf_core) * 0.85 - pf_cool * sh.y;
+	return vec4(pf_pal(c), 1.0);
+}
+
 // 불 아래 끝: 불꽃을 연료(나무 등) 윗면 속으로 들쭉날쭉하게 끌어내린다. 그 아래 한 칸은 달아오른 숯빛.
 // 막힌 칸(빈 곳·불·타는 칸이 아닌 곳)에서 부른다 → vec4 (a = 1이면 그 색으로 덮음). 칸 경계에서 불이 잘려 떠 보이지 않게
 uniform float pf_dig : hint_range(0.0, 4.0) = 1.8;       // 불이 연료 속으로 파고드는 깊이(칸)

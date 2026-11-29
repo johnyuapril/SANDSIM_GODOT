@@ -103,7 +103,8 @@ void SandWorld::upload() {
 				uint8_t *o = d + ((int64_t)y * rw + x) * 3;
 				o[0] = world->mat[i];
 				o[1] = world->burn[i] > 0 ? (uint8_t)std::min(255, 40 + world->fireT[i] * 2) : 0;   // 타는 칸: 40~240
-				o[2] = (uint8_t)std::min<int>(255, world->life[i]);
+				// B: 녹는 액체(피·산·독)는 진하기(물에 섞여 옅어진 정도, 셰이더가 물색과 섞어 희석을 그림), 다른 액체는 255, 나머지는 수명
+				{ const int m = world->mat[i]; o[2] = world->M.SOLU[m] ? world->conc[i] : (world->M.kindOf[m] == 2 ? 255 : (uint8_t)std::min<int>(255, world->life[i])); }
 				fmask[(size_t)y * rw + x] = world->burn[i] > 0 ? 4 : ((ff_id >= 0 && world->mat[i] == ff_id) ? 1 : 0);   // 타는 연료 4, 날리는 불 1(불꽃 뿌리는 연료에서만 서도록)
 			}
 		}
