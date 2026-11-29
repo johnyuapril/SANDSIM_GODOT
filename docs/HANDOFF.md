@@ -1,0 +1,95 @@
+# 인수인계 문서 (다른 계정·새 세션에서 이어서 작업할 때 먼저 읽기)
+
+> 새 세션은 이 파일부터 읽는다. 작업이 끝날 때마다 맨 아래 **변경 기록**에 한두 줄만 더하고,
+> 바뀐 사실이 있으면 해당 칸만 고친다(전체를 다시 쓰지 않는다).
+
+## 1. 사용자 규칙 (꼭 지킬 것)
+
+- 사용자와는 **한국어**로 대화한다.
+- 새로 만드는 게임은 사용자 PC의 `D:\Game-Dev` 안에 게임별 새 폴더를 만들어 작업한다.
+- 다른 게임을 베끼지 않는다(이름·캐릭터·그림·레벨).
+- 사용자 PC의 파일 덮어쓰기는 사용자가 글로 명시적으로 허락할 때만 한다.
+- `D:\Game-Dev\gunparts_defense\lab\SANDSIM_GODOT-main`은 건드리지 않는다.
+- PR #1(`claude/project-thread-aprpnx` → 기본 브랜치)은 사용자가 요청하기 전에는 **머지하지 않는다**.
+- 사용자는 그림(스크린샷·GIF)으로 확인하는 것을 좋아한다. 결과는 이미지와 함께 짧게 보고한다.
+
+## 2. 저장소와 브랜치
+
+- 저장소: `johnyuapril/SANDSIM_GODOT`, 작업 브랜치 `claude/project-thread-aprpnx` (PR #1)
+- Godot 4.5 + C++ GDExtension 모래 시뮬 엔진. 폴더 구성은 `README.md` 참고.
+  - `src/core/` 엔진 코어(C++17), `src/gdext/` Godot 노드 `SandWorld`·강체(`sand_bodies.cpp`)
+  - `project/` 엔진 실험 프로젝트. **렌더 실험장** = `project/render_lab.tscn` / `render_lab.gd`
+  - `project/shaders/` 공용 도트 렌더 셰이더: `pixel_fire_v2`(불, 현재 사용), `pixel_fire`(옛 불, V로 비교),
+    `pixel_light`(불빛), `pixel_liquid`(액체), `pixel_smoke`(연기)
+  - `project/sandsim/data/materials.json` 물질 표 (실험장용)
+  - `games/cave_riot/` 게임 **동굴 난장** (PC 횡스크롤 액션). 자체 `bin/`, `data/materials.json`을 가진다.
+
+## 3. 사용자 PC로 옮기기
+
+사용자 PC의 실험장 폴더는 `D:\Game-Dev\render_lab`이다. 사용자가 **Godot을 닫고** PowerShell에서 직접 실행한다:
+
+```
+$z="$env:TEMP\rl.zip"; $d="$env:TEMP\rl_x"; Invoke-WebRequest https://github.com/johnyuapril/SANDSIM_GODOT/archive/refs/heads/claude/project-thread-aprpnx.zip -OutFile $z; Expand-Archive $z $d -Force; robocopy "$d\SANDSIM_GODOT-claude-project-thread-aprpnx\project" "D:\Game-Dev\render_lab" /E /XD .godot /XF project.godot; Remove-Item $z,$d,"$env:TEMP\rl_dl_*" -Recurse -Force
+```
+
+엔진(C++)을 고쳤으면 **푸시 전에 4개 라이브러리를 모두 다시 빌드해서 함께 커밋**한다(사용자는 컴파일하지 않음):
+
+```
+scons platform=linux target=template_debug -j8
+scons platform=linux target=template_release -j8
+scons platform=windows use_mingw=yes target=template_debug -j8
+scons platform=windows use_mingw=yes target=template_release -j8
+```
+
+결과는 `project/bin/`에 들어간다. 동굴 난장에 연결할 때는 `games/cave_riot/bin/`에도 복사한다.
+
+## 4. 머리 없이(화면 없이) 찍어서 확인하기
+
+```
+cd project
+xvfb-run -a -s "-screen 0 1700x900x24" <godot 4.5.1 linux> --path . --rendering-driver opengl3 --fixed-fps 60 \
+  -s res://tools/render_lab_shot.gd -- out=DIR from=1 to=11 [옵션]
+```
+
+- 기본: 장면마다 40·120·240 프레임을 찍는다 → `DIR/s{장면}_{순번}.png`
+- `seq=2` 60~359 연속, `rng=A-B[-걸음]` 범위 지정, `at=N` 한 장
+- `frozen=1` 시간 멈춤, `raw=1` 새 렌더 끄기, `dots=N`, `sil=1|2` 실루엣·바탕 보기, `p:이름=값` 셰이더 값 덮어쓰기
+- `tex=1` 물질·불 바탕·기체 바탕 텍스처도 PNG로 저장(깜빡임 원인 추적용)
+- `tools/wb_test.gd -- sc=N end=F` 100프레임마다 `rigid_stats()` 출력 + 사진(무너짐 시험용)
+
+실험장 키: 1~9, 0, `-` = 장면(11 = 동굴: 횃불·화로·모닥불), V 옛/새 불 비교, B 실루엣, G 새 렌더 켜고 끔, 스페이스 멈춤, E 폭발, 마우스 왼쪽 불, 오른쪽 물.
+
+## 5. 지금 상태 (렌더·물리)
+
+### 불 (pixel_fire_v2 + 엔진 불 바탕)
+- 엔진이 불 바탕 텍스처를 만든다: R = 바탕 세기, G = 아래·옆 가장 센 바탕, B = 그 줄 불 덩어리 폭, A = 덩어리 왼쪽 끝부터 거리.
+  - 덩어리는 **실제 타는 연료 칸**에서만 잡는다(연료 기억 fuelmem, 2칸 이하 틈은 메움). 덩어리 폭·위치는 앞 프레임과 섞는다(`ff_run_keep` 0.8).
+- 셰이더: 칸당 1점(세상과 같은 도트 크기). 아래가 두꺼운 물방울 몸통 + 위에서만 갈라지는 혀. 6색, 흰 심은 밑동.
+  - 혀 뿌리는 **자기 덩어리 위에서만** 찾는다(`pf_root`의 `wmin`). 덩어리 밖으로는 높이에 비례해서만 퍼진다(`dclip`).
+  - 타는 연료 칸 자체는 숯빛(틈 무늬)으로 그리고, 불꽃은 빈 칸에만 그린다. `pf_flame_into`는 불꽃을 연료 윗면 속으로 들쭉날쭉 끌어내린다.
+- 한 프레임 깜빡임 점검(300프레임, 60px 칸 비교 `spike.py` 방식): 숲 19곳(작은 출렁임 수준), 모닥불 4곳, 횃불 0곳.
+
+### 액체 (pixel_liquid)
+- 사선 무늬와 올챙이 모양을 없앰. 크고 느린 반짝임 덩어리만 남김.
+
+### 무게로 부러짐 (sand_bodies.cpp `weightBreak`)
+- 물질 표의 `span`(칸) = 받침에서 옆으로 혼자 버티는 거리. **span이 없는 물질(바위·흙벽 등)은 받침**이라 무너지지 않는다. 지금은 나무만 `span: 28`.
+- 아래에서 받친 쪽은 버팀이 줄지 않고, 옆·매달림 쪽은 깎인다(두꺼우면 덜, 타는 칸은 많이).
+- 이음새마다 매달린 무게를 모아 `두께² × 단단함`보다 크면 끊는다. 타는 칸은 버팀 30%.
+- 고정 칸이 사라질 때(`broken` 씨앗) 둘레만 검사하고, 12000칸 넘는 덩어리(지형급)는 보지 않는다. 배율은 `SandBodies::breakStrength`(30)이다.
+- **동굴 난장의 materials.json에는 아직 span이 없다** → 연결할 때 넣는다.
+
+## 6. 남은 일 (우선순위 순)
+
+1. 사용자 확인 대기: 불 깜빡임, 부러짐 느낌(span 값 조절 요청이 올 수 있음)
+2. 불꽃 꼭대기의 긴 바늘 한 줄을 짧게
+3. 장작을 불 앞에 그리기
+4. 연기와 부서짐 다듬기
+5. 실험장 작업이 끝나면 **동굴 난장에 한번에 연결**한다(사용자 요청: "실험장에서 끝나면 한번에 연결하자").
+   - 셰이더, 엔진 bin, `span`, `fire_field_keep` 0.88 같은 설정을 옮긴다.
+
+## 7. 변경 기록 (최신이 위, 한 줄씩)
+
+- 2026-11-29 무게로 부러짐(span·이음새 무게) 추가, 나무 span 28. 혀가 기둥을 뿌리로 잡아 한 프레임 솟던 큰 불 수정. 4개 bin 재빌드. (db5ec44)
+- 2026-11-29 불 덩어리를 연료 칸에서만, 타는 연료는 숯빛, 액체 무늬 수정, 횃불 기둥 바닥까지, 찍기 도구 옵션. (6af920d, 20b58b5)
+- 그 전: 불꽃 v2(물방울 모양·칸당 1점·6색·불빛 밉맵), 액체·연기 셰이더, 동굴 난장 첫 버전 — `git log` 참고.
