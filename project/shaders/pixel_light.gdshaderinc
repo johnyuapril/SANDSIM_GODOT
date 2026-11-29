@@ -19,7 +19,8 @@ float pf_light(vec2 uv) {
 	vec2 cellp = floor(uv * sz);
 	vec2 c = (cellp + 0.5) / sz;
 	float l = pf_lod(c, 1) * 0.5 + pf_lod(c, 2) * 1.2 + pf_lod(c, 3) * 2.2 + pf_lod(c, 4) * 3.5 + pf_lod(c, 5) * 4.5;
-	l = 1.0 - exp(-l * 3.0);
+	// 겹쳐 읽은 값을 여기서 포화시키지 않는다: 작은 불·큰 불이 똑같이 1 가까이 차서 불빛 크기가 같아 보이지 않게
+	// (밝기 상한은 쓰는 쪽의 1 - exp(-L·glow) 한 번만)
 	if (pf_light_steps > 0.5) {
 		int bx = int(mod(cellp.x, 4.0)), by = int(mod(cellp.y, 4.0));
 		int idx = by * 4 + bx;

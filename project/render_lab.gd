@@ -60,8 +60,8 @@ uniform vec2 view_size;
 uniform float on = 1.0;
 uniform float sil = 0.0;          // 1이면 불꽃 실루엣만(밝은 회색 바탕에 검은 불꽃)
 uniform float amb = 0.55;        // 불빛 없는 곳 밝기
-uniform float glow = 1.8;        // 불빛 세기(퍼지는 거리)
-uniform float glow_max = 1.1;    // 불 바로 옆 최대 밝기
+uniform float glow = 1.5;        // 불빛 세기(퍼지는 거리)
+uniform float glow_max = 1.6;    // 불 바로 옆 최대 밝기
 uniform vec3 glow_col : source_color = vec3(1.0, 0.55, 0.22);
 uniform float backdrop = 1.0;    // 뒤 바위벽(빈 곳 바탕)
 uniform int gas_n = 0;
@@ -239,8 +239,9 @@ var keepers: Array = []   # [x0, y0, x1, y1]: 계속 타도록 나무를 채우�
 func load_scene(n: int) -> void:
 	scene_no = n
 	keepers = []
-	P("amb", 0.32 if n == 11 else 0.55)
-	P("glow", 3.2 if n == 11 else 1.8)
+	P("amb", 0.32 if n in [11, 13] else 0.55)
+	P("glow", 2.0 if n in [11, 13] else 1.5)
+	P("glow_max", 1.9 if n in [11, 13] else 1.6)
 	sim.clear()
 	box(0, GH - 14, GW - 1, GH - 1, "rock")
 	box(0, 0, 3, GH - 1, "rock")
@@ -320,6 +321,12 @@ func load_scene(n: int) -> void:
 			box(232, g - 4, 239, g, "rock"); box(261, g - 4, 268, g, "rock")
 			keepers.append([240, g - 5, 260, g - 1])
 			box(110, g - 7, 128, g, "rock"); box(185, g - 5, 196, g, "rock"); box(290, g - 10, 315, g, "rock")
+			for k in keepers:
+				box(k[0], k[1], k[2], k[3], "wood")
+				sim.ignite((k[0] + k[2]) / 2, k[1], 2)
+		13: # 불 크기 비교: 폭 2·6·16·40칸 불(연료를 계속 채움) — 불빛이 불 크기에 맞게 퍼지는지 보기
+			for w in [[20, 2], [60, 6], [110, 16], [200, 40]]:
+				keepers.append([w[0], g - 3, w[0] + w[1] - 1, g - 1])
 			for k in keepers:
 				box(k[0], k[1], k[2], k[3], "wood")
 				sim.ignite((k[0] + k[2]) / 2, k[1], 2)
