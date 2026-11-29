@@ -42,7 +42,7 @@ const SLIDERS := [
 	["pf_fps", "초당 바뀜", 6.0, 60.0, 24.0],
 	["pf_dots", "한 칸에 점 수", 1.0, 8.0, 1.0],
 	["pl_wave", "물결 세기", 0.0, 2.0, 0.0],
-	["pl_fizz_size", "산 기포 크기(칸)", 0.5, 3.0, 1.5],
+	["pl_fizz_size", "산 기포 크기(칸)", 0.5, 3.0, 2.0],
 	["pl_fizz_count", "산 기포 수(기체 칸당)", 0.0, 3.0, 1.0],
 	["pl_shine", "물속 빛줄기", 0.0, 1.0, 0.3],
 	["ps_thick", "연기 진하기", 0.2, 6.0, 3.2],
@@ -103,11 +103,17 @@ void fragment() {
 		// 기포 모양은 둘레 액체 칸이 그리고(pl_gas_bubble), 이 칸 자체는 위 액체 색에 기포 속 색을 입힌다
 		bool fizz = false;
 		if ((gas > 0.5 || air > 0.5) && !body) {
-			vec4 la = pl_liquid(UV - vec2(0.0, TEXTURE_PIXEL_SIZE.y), TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg, TEXTURE);
-			if (la.a > 0.5 && pl_index(UV - vec2(0.0, TEXTURE_PIXEL_SIZE.y)) >= 0) {
+			// 둘레(위·옆·아래·두 칸 위) 액체 칸의 색을 빌려 온다: 기포끼리 붙어 있어도 엔진 색 덩어리로 보이지 않게
+			vec2 px1 = TEXTURE_PIXEL_SIZE;
+			vec2 offs[5] = vec2[](vec2(0.0, -px1.y), vec2(-px1.x, 0.0), vec2(px1.x, 0.0), vec2(0.0, px1.y), vec2(0.0, -2.0 * px1.y));
+			for (int k = 0; k < 5 && !fizz; k++) {
+				if (pl_index(UV + offs[k]) < 0) continue;
+				vec4 la = pl_liquid(UV + offs[k], px1, view_pos, view_size, TIME, bg, TEXTURE);
+				if (la.a < 0.5) continue;
 				fizz = true;
-				vec2 qq = floor(view_pos + UV * view_size) + 0.5;
-				base = pl_bubble_col(la.rgb, la.rgb, max(pl_gas_bubble(qq, view_pos, view_size, TEXTURE_PIXEL_SIZE), 2.0));
+				vec2 qq = (floor((view_pos + UV * view_size) * 2.0) + 0.5) / 2.0;   // 액체와 같은 점 격자(칸당 2점)
+				float fz = pl_gas_bubble(qq, view_pos, view_size, px1);
+				base = pl_bubble_col(la.rgb, la.rgb, fz < 0.5 ? 2.0 : fz);
 			}
 		}
 		if (open && !fizz) {

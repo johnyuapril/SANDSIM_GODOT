@@ -27,7 +27,7 @@
   {"id":"glassshard","name":"유리조각","kind":"powder","dens":7,"color":[200,232,238],"dur":1,"slide":0.4,"grip":0.6},
   {"id":"blood","name":"피","kind":"liquid","dens":4.2,"color":[128,16,22],"flow":3,"conduct":true,"quench":0.45,"heatTo":"smoke","heatP":0.04,"grav":0.7,"coh":0.35,"tens":0.4,"visc":0.2},
   {"id":"lavarock","name":"용암석","kind":"static","dens":10,"color":[58,50,52],"dur":6,"loose":"gravel","tags":["corrode_slow"]},
-  {"id":"fizz","name":"기포","kind":"liquid","dens":0.5,"flow":1,"color":[200,230,170]},
+  {"id":"fizz","name":"기포","kind":"liquid","dens":0.5,"flow":1,"rise":0.1,"color":[200,230,170]},
   {"id":"lavacrust","name":"뜬 용암석","kind":"powder","dens":7,"color":[44,36,38],"dur":3,"tags":["corrode_slow"],"grav":0.8},
   {"id":"fgas2","name":"가연성 가스 B","kind":"gas","dens":0.5,"color":[176,170,84],"life":[500,800],"burn":{"ignite":0.9,"hp":[1,2],"to":"air","explode":{"r":2,"p":1}},"gas":{"diffuse":0.04,"fade":0.04,"prob":[50,100,100,90]}},
   {"id":"soot","name":"매연","kind":"gas","dens":0.6,"color":[124,118,112],"life":[620,780],"gas":{"diffuse":0,"fade":0.15,"split":0}},

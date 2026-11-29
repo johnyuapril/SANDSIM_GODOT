@@ -14,6 +14,7 @@ namespace sandsim {
 
 #define kindOf M.kindOf
 #define densOf M.densOf
+#define riseOf M.riseOf
 #define gravOf M.gravOf
 #define flowSpdOf M.flowSpdOf
 #define dampOf M.dampOf
@@ -168,6 +169,7 @@ bool World::liqPocket(int b, int bx) {
 
 bool World::canFallInto(int m, int d) {
 	const int kd = kindOf[d];
+	if (riseOf[d] > 0) return false;   // 기포 칸으로는 떨어져 들어가지 않는다(기포는 스스로 정한 빠르기로만 떠오름)
 	if (kd == 0 || kd == 4) return true;
 	if (kd == 2 && densOf[m] > densOf[d] && !(MIXG[m] && MIXG[d])) return rnd() < 0.26;
 	return false;
@@ -454,6 +456,7 @@ void World::stepCell(int x, int y) {
 		return;
 	}
 	if (k == 0) { stepGas(i, x, y, m, K); return; }
+	if (k == 2 && riseOf[m] > 0) { bubbleStep(i, x, y, m); return; }
 	// 가루·액체
 	if (k == 2 && m != LAVA_ID && rnd() < 0.08) {
 		const int r4 = trunc32(rnd() * 3), j = r4 == 0 ? (y + 1 < H ? i + W : -1) : r4 == 1 ? (x > 0 ? i - 1 : -1) : (x + 1 < W ? i + 1 : -1);
@@ -933,6 +936,23 @@ bool World::underSurface(int j) {
 	return true;
 }
 
+// 기포: 위가 다른 액체(또는 기체)면 riseOf 확률로 한 칸 떠오른다. 위가 막혔으면(바위 밑 등) 옆 위·옆 액체로 비켜 가서
+// 갇혀 멈추지 않는다. 가끔 옆으로 흔들린다. 수면 밖 공기와 만나면 반응표가 연기로 바꾼다
+void World::bubbleStep(int i, int x, int y, int m) {
+	wake(x, y);
+	if (y == 0) { setCell(x, y, AIR); return; }
+	if (rnd() >= riseOf[m]) return;
+	const int s0 = rnd() < 0.5 ? -1 : 1;
+	auto open = [&](int t) { return (kindOf[t] == 2 && riseOf[t] == 0) || kindOf[t] == 0; };
+	if (rnd() < 0.2) { const int nx = x + s0; if (nx >= 0 && nx < W && kindOf[mat[i + s0]] == 2 && riseOf[mat[i + s0]] == 0) { swapc(i, i + s0, x, y, nx, y); return; } }
+	if (open(mat[i - W])) { swapc(i, i - W, x, y, x, y - 1); return; }
+	for (int q = 0; q < 4; q++) {
+		const int sd = (q & 1) ? -s0 : s0, dy = q < 2 ? -1 : 0, nx = x + sd, ny = y + dy;
+		if (nx < 0 || nx >= W) continue;
+		const int j = ny * W + nx;
+		if (open(mat[j])) { swapc(i, j, x, y, nx, ny); return; }
+	}
+}
 void World::liquidStep(int i, int x, int y, int m) {
 	if (stickOf[m] > 0) { slimeStep(i, x, y, m); return; }
 	if (ALT_LIQ) { altLiquid(i, x, y, m); return; }

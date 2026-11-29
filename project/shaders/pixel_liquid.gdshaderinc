@@ -130,7 +130,7 @@ vec4 pl_mix_color(sampler2D etex, vec2 uv, vec2 px) {
 // 중간에 사라지지 않고, 녹이는 게 없으면 기포도 없다.
 uniform int pl_gas_n = 0;
 uniform int pl_gas_ids[12];
-uniform float pl_fizz_size : hint_range(0.5, 3.0) = 1.5;    // 기포 반지름(칸)
+uniform float pl_fizz_size : hint_range(0.5, 3.0) = 2.0;    // 기포 반지름(칸)
 uniform float pl_fizz_count : hint_range(0.0, 3.0) = 1.0;   // 기체 칸 하나당 기포 수(1 미만이면 일부만)
 bool pl_gas_cell(vec2 c) {   // c = 칸 uv. 기체나 빈 칸이고 바로 위가 액체(= 액체 속에 갇힌 기체)
 	int id = int(textureLod(pf_mat, c, 0.0).r * 255.0 + 0.5);
@@ -148,7 +148,9 @@ float pl_gas_bubble(vec2 q, vec2 view_pos, vec2 view_size, vec2 px) {
 			vec2 cc = c0 + vec2(float(ox), float(oy));
 			vec2 cuv = (cc + 0.5 - view_pos) / view_size;
 			if (!pl_gas_cell(cuv)) continue;
-			if (pl_index(cuv - vec2(0.0, px.y)) < 0) continue;   // 위가 액체여야 액체 속 기포
+			// 위가 액체(또는 위가 기포이고 그 위가 액체)여야 액체 속 기포. 수면 위 빈 칸은 옆에 액체가 있어도 아님
+			vec2 up1 = cuv - vec2(0.0, px.y);
+			if (pl_index(up1) < 0 && !(pl_gas_cell(up1) && pl_index(up1 - vec2(0.0, px.y)) >= 0)) continue;
 			float hx = pf_hash(vec2(cc.x, 5.0));
 			if (pl_fizz_count < 1.0 && hx > pl_fizz_count) continue;   // 1 미만: 세로 줄마다 일부만
 			for (int k = 0; k < 3; k++) {
