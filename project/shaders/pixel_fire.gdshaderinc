@@ -108,3 +108,4 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 // (v2와 같은 이름 맞추기용) 이전 판은 불을 연료 속으로 끌어내리지 않는다
 uniform int pf_air_id = 0;
 vec4 pf_flame_into(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) { return vec4(0.0); }
+vec4 pf_embers(vec2 uv, vec2 view_pos, vec2 view_size, float time) { return vec4(0.0); }

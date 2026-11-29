@@ -36,7 +36,7 @@ const SLIDERS := [
 	["pf_split", "끝 갈라짐", 0.0, 1.5, 0.9],
 	["pf_cut", "가장자리 일렁임", 0.0, 0.6, 0.18],
 	["pf_inner", "속 색 덩어리", 0.0, 0.8, 0.5],
-	["pf_sparks", "불티", 0.0, 1.0, 0.5],
+	["pf_sparks", "불씨", 0.0, 1.0, 0.6],
 	["pf_rise", "움직임 빠르기", 0.0, 3.0, 1.0],
 	["pf_fps", "초당 바뀜", 6.0, 60.0, 24.0],
 	["pf_dots", "한 칸에 점 수", 1.0, 8.0, 1.0],
@@ -105,11 +105,8 @@ void fragment() {
 			float en = pf_noise(cq * vec2(0.35, 0.9) + vec2(0.0, TIME * 0.7)) * 0.7 + pf_noise(cq * 0.8 + TIME * 1.3) * 0.3;
 			base = en > 0.74 ? pf_c2 : (en > 0.58 ? pf_ember : c * 0.45);
 		}
-		// 날리는 불 알갱이(불꽃 밖): 칸 가운데 점 하나(작은 불티)
-		if (loose && f.a < 0.5) {
-			vec2 fc = fract(view_pos + UV * view_size);
-			if (abs(fc.x - 0.5) < 0.25 && abs(fc.y - 0.5) < 0.25) base = pf_c1;
-		}
+		// 엔진의 날리는 불 알갱이는 따로 점으로 찍지 않는다(옆·아래로 튀는 잡티처럼 보임). 대신 불 위로 떠오르는 불씨
+		if (open && f.a < 0.5) { vec4 em = pf_embers(UV, view_pos, view_size, TIME); if (em.a > 0.5) f = vec4(em.rgb, 1.0); }
 		// 불빛: 불 둘레를 넓게 주황으로 밝힌다(지형·뒤 벽·연기 모두)
 		float L = pf_light(UV);
 		base *= amb + glow_col * glow_max * (1.0 - exp(-L * glow));   // 멀리까지 퍼지되 불 바로 옆이 하얗게 타지 않게

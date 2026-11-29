@@ -436,6 +436,16 @@ void SandBodies::reshape(SBody *B) {
 }
 void SandBodies::shatterCheck(SBody *B) {
 	if (!byId.count(B->id) || B->kind == "barrel" || B->n >= B->n0 * 0.3 || B->n > 400 * RES * RES) return;
+	// 가루가 남지 않는 물질(나무처럼 부서지면 공기)로 된 덩어리는 가루로 바꾸면 통째로 '뿅' 사라진다.
+	// 그런 덩어리는 멈춰 있으면 그 자리에 굳혀(타는 칸은 계속 타며 줄어듦) 남기고, 움직이는 중이면 그대로 둔다
+	{
+		int none = 0, tot = 0;
+		for (uint8_t m : B->m) { if (m == EMPTY) continue; tot++; if (S->M.kindOf[m] == 3 && (S->M.looseOf[m] < 0 || S->M.looseOf[m] == S->AIR)) none++; }
+		if (tot && none * 2 > tot) {
+			if (B->still > 20 && restsOnTerrain(*B)) freezeBody(B);
+			return;
+		}
+	}
 	std::vector<std::array<double, 3>> l;
 	for (size_t gg = 0; gg < B->m.size(); gg++) if (B->m[gg] != EMPTY) { double x, y; worldOf(*B, (int)gg % B->gw, (int)gg / B->gw, x, y); l.push_back({ x, y, (double)B->m[gg] }); }
 	toDust(l, B->vx * SC / 60, B->vy * SC / 60); removeBody(B); stats["shattered"]++;

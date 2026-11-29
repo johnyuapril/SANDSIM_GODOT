@@ -236,11 +236,6 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 		float c = f * (1.0 + pf_core) - pf_cool * u + (nb - 0.5) * pf_inner * 0.6 * smoothstep(0.05, 0.3, f);
 		return vec4(pf_pal(c), 1.0);
 	}
-	// 불티: 혀 끝 위로 작은 조각이 올라간다
-	if (pf_sparks > 0.0 && heat > -0.25) {
-		float s = pf_noise(vec2(q.x * 0.9 + 5.0, q.y * 0.9 + t * 6.0));
-		if (s > 1.0 - pf_sparks * 0.05) return vec4(s > 0.985 ? pf_c2 : pf_c1, 1.0);
-	}
 	return vec4(0.0);
 }
 // 불 아래 끝: 불꽃을 연료(나무 등) 윗면 속으로 들쭉날쭉하게 끌어내린다. 그 아래 한 칸은 달아오른 숯빛.
@@ -269,4 +264,48 @@ vec4 pf_flame_into(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) 
 	vec2 cq = floor(q * pf_dots);
 	float en = pf_noise(cq * vec2(0.4, 1.0) + vec2(0.0, t * 0.8));
 	return vec4(en > 0.62 ? pf_c2 : (en > 0.4 ? pf_c1 : pf_ember), 1.0);
+}
+
+// 불씨: 불 위로 드문드문 날아오르는 점. 세로 줄(칸 4개 폭)마다 몇 개가 일정 간격으로 떠오르며,
+// 살랑살랑 좌우로 흔들리고, 올라갈수록 노랑 → 주황 → 붉은색으로 식다가 깜빡이며 꺼진다.
+// 아래에 타는 연료(불 덩어리)가 있는 곳에서만 보인다. 불꽃이 없는 빈 칸에서 부른다 → vec4 (a = 1이면 그 색)
+uniform float pf_ember_rise : hint_range(2.0, 40.0) = 11.0;   // 올라가는 빠르기(칸/초)
+uniform float pf_ember_life : hint_range(0.5, 3.0) = 1.6;     // 불꽃 키의 몇 배까지 올라가나
+vec4 pf_embers(vec2 uv, vec2 view_pos, vec2 view_size, float time) {
+	if (pf_sparks <= 0.0) return vec4(0.0);
+	vec2 cell = view_pos + uv * view_size;
+	vec2 q = floor(cell) + 0.5;
+	if (textureLod(pf_field, (q - view_pos) / view_size, 0.0).g <= pf_min * 0.8) return vec4(0.0);
+	float t = floor(time * pf_fps) / pf_fps * pf_rise;
+	const float CW = 3.0, P = 30.0;
+	float cx0 = floor(q.x / CW);
+	for (int dc = -1; dc <= 1; dc++) {
+		float cx = cx0 + float(dc);
+		for (int sl = 0; sl < 3; sl++) {
+			float fs = float(sl);
+			float sd = pf_hash(vec2(cx * 1.37 + fs * 9.1, 4.2));
+			float spd = pf_ember_rise * (0.7 + 0.6 * pf_hash(vec2(cx, fs + 7.0)));
+			// 이 줄의 불씨들: y_k = k·P − (t·spd + sd·P). 이 점 높이에 가장 가까운 것 하나만 본다
+			float off = t * spd + sd * P;
+			float k = floor((q.y + off) / P + 0.5);
+			float ey = k * P - off;
+			if (abs(ey - q.y) > 0.75) continue;
+			float hk = pf_hash(vec2(cx * 3.1 + fs, k * 1.7));
+			if (hk > pf_sparks) continue;                         // 드문드문
+			float wob = sin(ey * 0.21 + hk * 40.0 + t * 1.3) * (0.6 + 1.4 * hk / max(pf_sparks, 0.01));
+			float ex = cx * CW + 0.5 + floor(pf_hash(vec2(cx, k + fs * 3.0)) * CW) + wob;
+			if (abs(floor(ex) + 0.5 - q.x) > 0.25) continue;
+			// 아래 불 덩어리에서 얼마나 올라왔나 → 수명
+			float bb; vec2 rn;
+			float h = pf_root(vec2(floor(ex) + 0.5, q.y), view_pos, view_size, 40.0, 2.0, bb, rn);
+			if (h < 0.0) continue;
+			float life = pf_len * pf_ember_life * (0.5 + 0.6 * pf_hash(vec2(k, cx + 1.0))) * mix(0.5, 1.0, clamp(bb, 0.0, 1.0));
+			float a = h / life;
+			if (a >= 1.0 || h < 3.0) continue;
+			if (a > 0.6 && pf_hash(vec2(k + cx, floor(time * 10.0))) < (a - 0.6) * 1.6) continue;   // 꺼져 가며 깜빡임
+			vec3 col = a < 0.25 ? pf_c4 : (a < 0.55 ? pf_c2 : (a < 0.8 ? pf_c1 : pf_c0));
+			return vec4(col, 1.0);
+		}
+	}
+	return vec4(0.0);
 }
