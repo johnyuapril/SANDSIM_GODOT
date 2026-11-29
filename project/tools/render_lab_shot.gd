@@ -25,8 +25,9 @@ func _tick() -> void:
 		lab.load_scene(sc)
 		lab.P("sil", silv)
 	if f in AT:
+		var idx: int = AT.find(f)
 		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().get_region(Rect2i(10, 10, 1280, 720)).save_png("%s/s%d_%03d.png" % [out, sc, f])
+		root.get_texture().get_image().get_region(Rect2i(10, 10, 1280, 720)).save_png("%s/s%d_%d.png" % [out, sc, idx])
 	if f >= AT[-1] + 2:
 		sc += 1; f = 0
 		if sc > last: quit()

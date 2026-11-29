@@ -14,15 +14,19 @@ const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발
 const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost"]
 const LIQUIDS := [["water", 0.35], ["oil", 0.1], ["acid", 0.3], ["slime", 0.15], ["blood", 0.1], ["poison", 0.25], ["lava", 0.0]]
 const SLIDERS := [
-	["pf_len", "혀 높이(칸)", 2.0, 40.0, 24.0],
+	["pf_len", "혀 높이(칸)", 2.0, 60.0, 30.0],
 	["pf_tsize", "혀 자리 폭(칸)", 1.0, 16.0, 7.0],
 	["pf_wide", "넓은 화재 기준 폭(칸)", 4.0, 120.0, 40.0],
 	["pf_width", "혀 밑동 폭", 0.2, 1.2, 0.8],
-	["pf_vary", "혀마다 높이 차이", 0.0, 1.0, 0.55],
+	["pf_vary", "혀마다 높이 차이", 0.0, 1.0, 0.35],
+	["pf_peak", "바깥 혀 낮음", 0.0, 1.0, 0.55],
+	["pf_core", "흰빛 심 크기", 0.0, 1.5, 0.2],
+	["pf_lean", "바깥 혀 기울기", 0.0, 1.5, 0.6],
+	["pf_cool", "위로 붉어짐", 0.0, 1.5, 0.5],
 	["pf_bulge", "아래 볼록함", 0.0, 1.0, 0.0],
-	["pf_bed", "몸통 높이", 0.0, 6.0, 2.0],
+	["pf_bed", "몸통 높이", 0.0, 12.0, 4.0],
 	["pf_min", "작은 불 무시", 0.0, 0.8, 0.4],
-	["pf_shape", "작은 불 높이 곡선", 0.2, 2.0, 0.6],
+	["pf_shape", "작은 불 높이 곡선", 0.0, 2.0, 0.3],
 	["pf_sway", "휨", 0.0, 1.0, 0.25],
 	["pf_curl", "핥아 오르는 휨", 0.0, 1.5, 0.6],
 	["pf_split", "끝 갈라짐", 0.0, 1.5, 0.9],
@@ -52,7 +56,8 @@ uniform vec2 view_size;
 uniform float on = 1.0;
 uniform float sil = 0.0;          // 1이면 불꽃 실루엣만(밝은 회색 바탕에 검은 불꽃)
 uniform float amb = 0.55;        // 불빛 없는 곳 밝기
-uniform float glow = 1.8;        // 불빛 세기
+uniform float glow = 1.8;        // 불빛 세기(퍼지는 거리)
+uniform float glow_max = 1.1;    // 불 바로 옆 최대 밝기
 uniform vec3 glow_col : source_color = vec3(1.0, 0.55, 0.22);
 uniform float backdrop = 1.0;    // 뒤 바위벽(빈 곳 바탕)
 uniform int gas_n = 0;
@@ -73,7 +78,7 @@ void fragment() {
 		// 뒤 바위벽: 칸 단위 노이즈로 어두운 돌 무늬(빛을 받아야 보인다)
 		vec2 cellp = floor(view_pos + UV * view_size);
 		float rn = pf_noise(cellp * 0.05) * 0.7 + pf_noise(cellp * 0.15 + 9.0) * 0.3;
-		vec3 bg = mix(vec3(0.045, 0.045, 0.07), mix(vec3(0.13, 0.11, 0.11), vec3(0.21, 0.17, 0.15), step(0.55, rn)), backdrop);
+		vec3 bg = mix(vec3(0.045, 0.045, 0.07), mix(vec3(0.16, 0.11, 0.08), vec3(0.24, 0.16, 0.11), step(0.55, rn)), backdrop);
 		vec4 liq = pl_liquid(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg);
 		float gas = gas_at(UV);
 		vec3 base = (air > 0.5 || fire > 0.5 || gas > 0.5) ? bg : c * 0.85;
@@ -86,12 +91,16 @@ void fragment() {
 		if (fire > 0.5 && f.a < 0.5) {
 			vec2 fc = fract(view_pos + UV * view_size);
 			bool burning = textureLod(pf_mat, UV, 0.0).g > 0.0;
-			if (burning) base = pf_ember;
+			if (burning) {   // 숯불: 어두운 나무 결에 빛나는 틈이 천천히 일렁인다
+				vec2 cq = floor((view_pos + UV * view_size) * pf_dots);
+				float en = pf_noise(cq * vec2(0.35, 0.9) + vec2(0.0, TIME * 0.7)) * 0.7 + pf_noise(cq * 0.8 + TIME * 1.3) * 0.3;
+				base = en > 0.66 ? pf_c4 : (en > 0.52 ? pf_c2 : (en > 0.36 ? pf_ember : pf_ember * 0.45));
+			}
 			else if (abs(fc.x - 0.5) < 0.25 && abs(fc.y - 0.5) < 0.25) base = pf_c1;
 		}
 		// 불빛: 불 둘레를 넓게 주황으로 밝힌다(지형·뒤 벽·연기 모두)
 		float L = pf_light(UV);
-		base *= amb + glow_col * L * glow;
+		base *= amb + glow_col * glow_max * (1.0 - exp(-L * glow));   // 멀리까지 퍼지되 불 바로 옆이 하얗게 타지 않게
 		// 불꽃은 빈 곳·기체·타는 칸 위에만(타지 않는 벽·나무는 가리지 않음)
 		bool open = air > 0.5 || gas > 0.5 || fire > 0.5;
 		COLOR = vec4(open ? mix(base, f.rgb, f.a) : base, 1.0);
@@ -220,6 +229,7 @@ func load_scene(n: int) -> void:
 	scene_no = n
 	keepers = []
 	P("amb", 0.32 if n == 11 else 0.55)
+	P("glow", 3.2 if n == 11 else 1.8)
 	sim.clear()
 	box(0, GH - 14, GW - 1, GH - 1, "rock")
 	box(0, 0, 3, GH - 1, "rock")

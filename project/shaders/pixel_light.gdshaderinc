@@ -1,13 +1,24 @@
 // 도트 불빛 (공용): pixel_fire(또는 pixel_fire_v2) 다음에 #include. pf_field(불 바탕, 밉맵)를 겹쳐 읽어 넓게 퍼지는 빛
 // 불빛: 불 바탕의 작은 그림(밉맵)들을 겹쳐 읽어 넓게 퍼지는 빛(0~1).
 // 칸 단위로 끊고, 단계 사이는 4×4 바이어 무늬로 섞어서 동심원 띠 없이 도트답게 번진다
-uniform float pf_light_steps : hint_range(0.0, 24.0) = 10.0;
+uniform float pf_light_steps : hint_range(0.0, 48.0) = 28.0;
+// 밉맵 한 단계를 직접 두 방향 보간으로 읽는다(드라이버가 밉맵을 최근접으로 읽어도 네모 덩어리가 보이지 않게)
+float pf_lod(vec2 c, int lod) {
+	ivec2 sz = textureSize(pf_field, lod);
+	vec2 p = c * vec2(sz) - 0.5;
+	ivec2 i = ivec2(floor(p)); vec2 f = fract(p);
+	ivec2 mx = sz - 1;
+	float a = texelFetch(pf_field, clamp(i, ivec2(0), mx), lod).r;
+	float b = texelFetch(pf_field, clamp(i + ivec2(1, 0), ivec2(0), mx), lod).r;
+	float d = texelFetch(pf_field, clamp(i + ivec2(0, 1), ivec2(0), mx), lod).r;
+	float e = texelFetch(pf_field, clamp(i + ivec2(1, 1), ivec2(0), mx), lod).r;
+	return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+}
 float pf_light(vec2 uv) {
 	vec2 sz = vec2(textureSize(pf_field, 0));
 	vec2 cellp = floor(uv * sz);
 	vec2 c = (cellp + 0.5) / sz;
-	float l = textureLod(pf_field, c, 1.0).r * 0.5 + textureLod(pf_field, c, 2.0).r * 1.2
-		+ textureLod(pf_field, c, 3.0).r * 2.2 + textureLod(pf_field, c, 4.0).r * 3.5 + textureLod(pf_field, c, 5.0).r * 4.5;
+	float l = pf_lod(c, 1) * 0.5 + pf_lod(c, 2) * 1.2 + pf_lod(c, 3) * 2.2 + pf_lod(c, 4) * 3.5 + pf_lod(c, 5) * 4.5;
 	l = 1.0 - exp(-l * 3.0);
 	if (pf_light_steps > 0.5) {
 		int bx = int(mod(cellp.x, 4.0)), by = int(mod(cellp.y, 4.0));
