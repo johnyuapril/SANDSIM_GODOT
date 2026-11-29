@@ -7,6 +7,7 @@ var out := "/tmp"
 var sc := 1
 var last := 11
 var silv := 0.0
+var dots := -1.0
 const AT := [40, 120, 240]
 
 func _init() -> void:
@@ -15,6 +16,7 @@ func _init() -> void:
 		if a.begins_with("from="): sc = int(a.substr(5))
 		if a.begins_with("to="): last = int(a.substr(3))
 		if a.begins_with("sil="): silv = float(a.substr(4))
+		if a.begins_with("dots="): dots = float(a.substr(5))
 	lab = load("res://render_lab.tscn").instantiate()
 	root.add_child(lab)
 	physics_frame.connect(_tick)
@@ -24,6 +26,7 @@ func _tick() -> void:
 	if f == 2:
 		lab.load_scene(sc)
 		lab.P("sil", silv)
+		if dots > 0.0: lab.P("pf_dots", dots)
 	if f in AT:
 		var idx: int = AT.find(f)
 		await RenderingServer.frame_post_draw

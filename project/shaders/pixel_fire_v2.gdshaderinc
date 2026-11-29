@@ -15,19 +15,21 @@
 // pf_fire_at(UV): 그 칸이 불인지. 불빛은 pixel_light.gdshaderinc(pf_light)
 // pixel_fire.gdshaderinc(이전 판)와 이름이 같아서 둘 중 하나만 include 한다
 
-uniform float pf_len : hint_range(2.0, 60.0) = 30.0;      // 센 불의 혀 높이(칸)
+uniform float pf_len : hint_range(2.0, 60.0) = 28.0;      // 센 불의 혀 높이(칸)
 uniform float pf_min : hint_range(0.0, 0.8) = 0.4;        // 이보다 옅은 불 바탕은 불길을 세우지 않음(혼자 날리는 알갱이)
 uniform float pf_shape : hint_range(0.0, 2.0) = 0.3;      // 바탕 세기 → 혀 높이 곡선(작을수록 작은 불도 높게)
-uniform float pf_tsize : hint_range(1.0, 16.0) = 7.0;     // 혀 하나 자리 폭(칸): 덩어리 폭 / 이 값 = 혀 개수
+uniform float pf_tsize : hint_range(1.0, 16.0) = 8.0;     // 혀 하나 자리 폭(칸): 덩어리 폭 / 이 값 = 혀 개수
 uniform float pf_wide : hint_range(4.0, 120.0) = 40.0;    // 이 폭(칸) 이상이면 넓은 화재(가장 높고 둥근 지붕 모양)
 uniform float pf_width : hint_range(0.2, 1.2) = 0.8;     // 혀 밑동 반폭(자리 폭에 대한 비율)
 uniform float pf_vary : hint_range(0.0, 1.0) = 0.35;      // 혀마다 높이 차이(시간에 따라 오르내림)
-uniform float pf_bulge : hint_range(0.0, 1.0) = 0.0;     // 혀 아래쪽 볼록함(눈물방울)
-uniform float pf_bed : hint_range(0.0, 12.0) = 4.0;
+uniform float pf_bulge : hint_range(0.0, 1.0) = 0.35;     // 혀 아래쪽 볼록함(눈물방울)
+uniform float pf_bed : hint_range(0.0, 12.0) = 2.0;
 uniform float pf_peak : hint_range(0.0, 1.0) = 0.55;     // 가운데 혀보다 바깥 혀가 낮은 정도
-uniform float pf_core : hint_range(0.0, 1.5) = 0.2;      // 뿌리 쪽 흰빛·노랑 심 크기
+uniform float pf_core : hint_range(0.0, 1.5) = 0.1;      // 뿌리 쪽 흰빛·노랑 심 크기
 uniform float pf_lean : hint_range(0.0, 1.5) = 0.6;      // 바깥 혀가 가운데로 기우는 정도
-uniform float pf_cool : hint_range(0.0, 1.5) = 0.5;      // 위로 갈수록 붉어지는 정도        // 혀 사이를 잇는 몸통 높이(칸, 넓은 불일수록 두껍게)
+uniform float pf_cool : hint_range(0.0, 1.5) = 0.35;
+uniform float pf_body : hint_range(0.0, 1.0) = 0.4;     // 아래 한 덩어리 몸통 높이(가운데 혀 높이에 대한 비율)
+uniform float pf_nub : hint_range(0.0, 0.5) = 0.1;      // 가장자리 짧은 픽셀 돌기      // 위로 갈수록 붉어지는 정도        // 혀 사이를 잇는 몸통 높이(칸, 넓은 불일수록 두껍게)
 uniform float pf_sway : hint_range(0.0, 1.0) = 0.25;
 uniform float pf_split : hint_range(0.0, 1.5) = 0.9;     // 끝 갈라짐(바깥일수록 깊게 깎음)
 uniform float pf_curl : hint_range(0.0, 1.5) = 0.6;      // 핥아 오르는 S자 휨      // 혀가 휘는 정도
@@ -36,9 +38,9 @@ uniform float pf_inner : hint_range(0.0, 0.8) = 0.5;     // 색 경계 맞물림
 uniform float pf_sparks : hint_range(0.0, 1.0) = 0.5;     // 끝에서 올라가는 불티 양
 uniform float pf_rise : hint_range(0.0, 3.0) = 1.0;       // 움직임 빠르기
 uniform float pf_fps : hint_range(6.0, 60.0) = 24.0;      // 초당 바뀌는 횟수
-uniform float pf_dots : hint_range(1.0, 8.0) = 4.0;       // 한 칸에 점 수(가로·세로)
-uniform vec3 pf_band = vec3(0.06, 0.2, 0.42);            // 색 단계: 붉은 테|주황, 주황|노랑, 노랑|흰 심
-uniform vec2 pf_band2 = vec2(0.72, 0.9);                 //          c3|c4, c4|c5
+uniform float pf_dots : hint_range(1.0, 8.0) = 1.0;       // 한 칸에 점 수(가로·세로)
+uniform vec3 pf_band = vec3(0.06, 0.2, 0.38);            // 색 단계: 붉은 테|주황, 주황|노랑, 노랑|흰 심
+uniform vec2 pf_band2 = vec2(0.58, 0.92);                 //          c3|c4, c4|c5
 uniform vec3 pf_c0 : source_color = vec3(0.76, 0.18, 0.06);   // 겉 테·끝
 uniform vec3 pf_c1 : source_color = vec3(0.93, 0.33, 0.07);
 uniform vec3 pf_c2 : source_color = vec3(0.98, 0.45, 0.08);
@@ -59,13 +61,14 @@ float pf_fire_at(vec2 uv) {
 	vec4 m = textureLod(pf_mat, uv, 0.0);
 	return (int(m.r * 255.0 + 0.5) == pf_fire_id || m.g > 0.0) ? 1.0 : 0.0;
 }
-// 5색: 짙은 붉은 테 → 붉은 주황 → 주황 몸통 → 노랑 → 흰빛 심 (c3은 쓰지 않음, 경계는 노이즈로 맞물려 나이테처럼 보이지 않게)
+// 6색: 짙은 붉은 테 → 붉은 주황 → 주황 → 호박색 몸통 → 노랑 → 작은 흰빛 심 (경계는 노이즈로 맞물려 나이테처럼 보이지 않게)
 vec3 pf_pal(float h) {
 	vec3 col = pf_c0;
 	if (h > pf_band.x) col = pf_c1;
 	if (h > pf_band.y) col = pf_c2;
-	if (h > pf_band.z) col = pf_c4;
-	if (h > pf_band2.x) col = pf_c5;
+	if (h > pf_band.z) col = pf_c3;
+	if (h > pf_band2.x) col = pf_c4;
+	if (h > pf_band2.y) col = pf_c5;
 	return col;
 }
 // 아래로 한 칸씩 훑어 불 바탕(뿌리)을 찾는다: 뿌리 칸 윗면까지 높이(점 단위로 이어짐), 바탕 세기(뿌리와 그 아래 두 칸 중 큰 값),
@@ -92,7 +95,7 @@ float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, out float b, ou
 float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 view_size, float t, out float uo) {
 	uo = 1.0;
 	float slot = W / n;
-	float jit = (pf_noise(vec2(j * 1.7 + L * 0.31, t * 0.35)) - 0.5) * (n > 1.0 ? 0.4 : 0.15);
+	float jit = (pf_noise(vec2(j * 1.7 + L * 0.31, t * 0.35)) - 0.5) * (n > 1.0 ? 0.6 : 0.15);
 	float xc = L + (j + 0.5 + jit) * slot;
 	float b; vec2 run;
 	float h = pf_root(vec2(xc, q.y), view_pos, view_size, pf_len + 1.0, b, run);
@@ -100,13 +103,17 @@ float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 
 	float size = clamp(W / pf_wide, 0.0, 1.0);                  // 0 = 작은 불, 1 = 넓은 화재
 	float rel = (j + 0.5) / n;
 	float env = 1.0 - pf_peak * pow(abs(rel * 2.0 - 1.0), 1.3) * (n > 1.0 ? 1.0 : 0.0);   // 가운데 혀가 가장 높고 바깥 혀는 낮다(전체가 삼각형)
-	float hv = 1.0 - pf_vary * pf_noise(vec2(j * 3.1 + L * 0.7 + 7.0, t * 1.4));
-	float H = max(1.5, pf_len * mix(0.6, 1.0, size) * env * hv * pow(b, pf_shape));
+	// 혀마다 키가 다르다: 오래 가는 개성(혀 번호로 정해짐) × 천천히 오르내림
+	float pers = 0.55 + 0.55 * pf_hash(vec2(j * 7.3 + 1.0, floor(L * 0.25)));
+	float hv = (1.0 - pf_vary * pf_noise(vec2(j * 3.1 + L * 0.7 + 7.0, t * 1.4))) * (n > 1.0 && abs(rel - 0.5) > 0.2 ? pers : 1.0);
+	// 덩어리가 아주 좁으면(옆면에 한두 칸만 타는 곳) 작은 불: 가는 막대가 높이 솟지 않게
+	float thin = mix(0.3, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
+	float H = max(1.5, pf_len * mix(0.6, 1.0, size) * env * hv * thin * pow(b, pf_shape));
 	float u = h / H;
 	uo = u;
 	if (u >= 1.0) return -1.0;
 	float sway = (pf_noise(vec2(j * 0.9 + L * 0.13 + 3.0, t * 0.8 - u * 1.2)) - 0.5) * 2.0 * pf_sway * h;
-	float hw = max(0.7, slot * 0.5 * pf_width * (n > 1.0 ? 2.2 : 1.4)) * (0.8 + 0.4 * pf_hash(vec2(j + 0.3, L)));
+	float hw = max(1.2, slot * 0.5 * pf_width * (n > 1.0 ? 2.2 : 1.4)) * (0.8 + 0.4 * pf_hash(vec2(j + 0.3, L)));
 	float w = hw * pow(1.0 - u, 1.4) * (1.0 + pf_bulge * sin(u * 3.14159));   // 아래는 넓게 붙고 위로 갈수록 빠르게 뾰족
 	float lean = -(rel * 2.0 - 1.0) * u * u * slot * pf_lean * (n > 1.0 ? 1.0 : 0.0);   // 바깥 혀는 가운데로 기울어 오른다
 	float dx = abs(q.x - xc - sway - lean) / max(w, 0.01);
@@ -121,9 +128,16 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	// 이 점 아래의 불 덩어리: 폭에 따라 혀 개수와 크기가 정해진다
 	float b0; vec2 run0;
 	float h0 = pf_root(q, view_pos, view_size, pf_len + 1.0, b0, run0);
+	float ox = 0.0;
+	// 바로 아래에 뿌리가 없으면(덩어리 바깥) 옆 칸들에서 찾는다: 덩어리 끝에서 세로로 잘리지 않고
+	// 바깥 혀의 둥근 옆면이 그대로 보이게
+	for (int k = 1; k <= 8 && h0 < 0.0; k++) {
+		ox = float((k + 1) / 2) * (k % 2 == 1 ? 1.0 : -1.0);
+		h0 = pf_root(q + vec2(ox, 0.0), view_pos, view_size, pf_len + 1.0, b0, run0);
+	}
 	if (h0 < 0.0) return vec4(0.0);
 	float W = max(run0.x, 1.0);
-	float L = floor(q.x) - run0.y;
+	float L = floor(q.x + ox) - run0.y;
 	float n = max(1.0, floor(W / pf_tsize + 0.5));
 	float slot = W / n;
 	// 핥아 오르는 휨: 높이 올라갈수록 좌우로 S자 물결(위로 흘러감)
@@ -141,22 +155,44 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 		if (hb > heat) { heat = hb; u = ub; }
 	}
 	// 몸통: 덩어리가 넓을수록 두꺼운 바닥 불이 혀들을 이어 준다
-	float rel0 = clamp(run0.y / W, 0.0, 1.0);
+	float rel0 = clamp((q.x - L) / W, 0.0, 1.0);
 	float bh = pf_bed * clamp(W / 16.0, 0.3, 1.6) * sqrt(max(1.0 - pow(rel0 * 2.0 - 1.0, 2.0), 0.05))
 		* (0.75 + 0.5 * pf_noise(vec2(q.x * 0.35, t * 1.2)));   // 가운데가 두꺼운 둥근 몸통, 윗면은 출렁임
-	if (h0 < bh && (1.0 - h0 / bh) * 0.55 > heat) { heat = (1.0 - h0 / bh) * 0.55; u = 0.3; }
+	if (ox == 0.0 && h0 < bh && (1.0 - h0 / bh) * 0.55 > heat) { heat = (1.0 - h0 / bh) * 0.55; u = 0.3; }
+	// 큰 몸통: 덩어리 전체를 덮는 넓은 혀 하나. 아래 절반은 양옆으로 볼록하게 부풀어 한 덩어리가 되고,
+	// 그 위로 갈라진 혀들이 솟는다(빗살처럼 밑에서부터 따로 서지 않게)
+	{
+		float bb; vec2 br;
+		float xcb = L + W * 0.5;
+		float hb0 = pf_root(vec2(xcb, q.y), view_pos, view_size, pf_len + 1.0, bb, br);
+		if (hb0 < 0.0) { hb0 = h0; bb = b0; }
+		float size = clamp(W / pf_wide, 0.0, 1.0);
+		float thin = mix(0.3, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
+		float Hc = max(1.5, pf_len * mix(0.6, 1.0, size) * thin * pow(bb, pf_shape));
+		float Hb = Hc * pf_body * (0.9 + 0.2 * pf_noise(vec2(L * 0.3, t * 0.9)));
+		float ubd = hb0 / Hb;
+		if (ubd < 1.0 && n > 1.0) {   // 혀가 하나뿐인 작은 불은 그 혀가 곧 몸통
+			float swb = (pf_noise(vec2(L * 0.11 + 5.0, t * 0.7 - ubd)) - 0.5) * 2.0 * pf_sway * hb0;
+			float hwb = W * 0.5 + 1.0;
+			float wb = hwb * pow(1.0 - ubd, 0.7) * (1.0 + pf_bulge * sin(ubd * 3.14159));
+			float hbody = (1.0 - max(abs(qw.x - xcb - swb) / max(wb, 0.01), ubd)) * 0.8;
+			if (hbody > heat) { heat = hbody; u = ubd * pf_body; }
+		}
+	}
 	if (heat <= -0.3) return vec4(0.0);
 	// 갈라지는 불길: 세로로 길쭉하고 위로 흐르는 난류로 바깥(열기 낮은 곳)일수록 깊게 깎는다
 	//  → 혀 끝이 가늘게 여러 갈래로 갈라지고, 위로 떨어져 나가며 핥아 오른다
 	float tb = pf_noise(vec2(q.x * 0.55, q.y * 0.18 + t * 3.2)) * 0.55
 		+ pf_noise(vec2(q.x * 1.1 + 7.0, q.y * 0.35 + t * 4.6)) * 0.35
 		+ pf_noise(vec2(q.x * 1.6 + 3.0, q.y * 0.5 + t * 6.5)) * 0.1;
-	float f = heat * 1.25 - tb * pf_split * 0.55 + (pf_noise(vec2(q.x * 0.9 + 11.0, q.y * 0.7 + t * 5.0)) - 0.5) * pf_cut;
+	float f = heat * 1.25 - tb * pf_split * 0.5 * smoothstep(0.1, 0.5, u) + (pf_noise(vec2(q.x * 0.9 + 11.0, q.y * 0.7 + t * 5.0)) - 0.5) * pf_cut;
+	// 짧은 픽셀 돌기: 가장자리 긴 사선에 1×2칸 조각이 붙었다 떨어지며 위로 흐른다
+	f += (pf_hash(vec2(floor(q.x), floor((q.y + t * 5.0) * 0.5))) - 0.5) * pf_nub;
 	if (f > 0.0) {
 		// 속 색 덩어리: 위로 흐르는 노이즈로 노랑·흰 심 경계를 불규칙하게(테두리 평행선 방지)
 		float nb = pf_noise(vec2(q.x * 0.35 + 51.0, q.y * 0.22 + t * 2.5)) * 0.7 + pf_noise(vec2(q.x * 0.9, q.y * 0.6 + t * 4.0)) * 0.3;
 		// 색: 혀 안쪽 깊이 + 높이(뿌리 쪽 흰빛 심, 위로 갈수록 노랑 → 주황 → 붉은 끝)
-		float c = f * (1.0 + pf_core) - pf_cool * u * u + (nb - 0.5) * pf_inner * 0.6 * smoothstep(0.05, 0.3, f);
+		float c = f * (1.0 + pf_core) - pf_cool * u + (nb - 0.5) * pf_inner * 0.6 * smoothstep(0.05, 0.3, f);
 		return vec4(pf_pal(c), 1.0);
 	}
 	// 불티: 혀 끝 위로 작은 조각이 올라간다
