@@ -125,42 +125,53 @@ vec4 pl_mix_color(sampler2D etex, vec2 uv, vec2 px) {
 	}
 	return n > 0.0 ? vec4(sum / n, dil / n) : vec4(texture(etex, uv).rgb, 0.0);
 }
-// 산이 녹이는 곳의 큰 기포: 산 아래(최대 14칸)에 녹는 물체(액체·공기가 아닌 칸)가 있는 세로 줄마다
-// 굵은 기포가 물체 윗면에서 계속 생겨 커지며 떠오른다(수면이나 산 밖으로 나가면 안 그려짐 = 터짐).
+// 액체 속 기포: 엔진이 실제로 만든 기체 칸(산이 녹일 때 생기는 연기 등)이나 빈 칸이 액체 아래에 갇혀 있으면
+// 그 칸을 가운데로 둥근 기포를 그린다. 기체 칸이 엔진에서 떠올라 수면 밖으로 나가 연기가 될 때까지 따라가므로
+// 중간에 사라지지 않고, 녹이는 게 없으면 기포도 없다.
+uniform int pl_gas_n = 0;
+uniform int pl_gas_ids[12];
+uniform float pl_fizz_size : hint_range(0.5, 3.0) = 1.5;    // 기포 반지름(칸)
+uniform float pl_fizz_count : hint_range(0.0, 3.0) = 1.0;   // 기체 칸 하나당 기포 수(1 미만이면 일부만)
+bool pl_gas_cell(vec2 c) {   // c = 칸 uv. 기체나 빈 칸이고 바로 위가 액체(= 액체 속에 갇힌 기체)
+	int id = int(textureLod(pf_mat, c, 0.0).r * 255.0 + 0.5);
+	bool g = id == pf_air_id;
+	for (int i = 0; i < 12; i++) { if (i < pl_gas_n && pl_gas_ids[i] == id) g = true; }
+	return g;
+}
 // 돌려주는 값: 0 없음, 1 테두리, 2 속, 3 반짝 점
-float pl_fizz(vec2 q, vec2 view_pos, vec2 view_size, vec2 px, float t) {
-	const float CW = 4.0;
+float pl_gas_bubble(vec2 q, vec2 view_pos, vec2 view_size, vec2 px) {
+	if (pl_fizz_count <= 0.0) return 0.0;
+	vec2 c0 = floor(q);
 	float res = 0.0;
-	for (int c = -1; c <= 1; c++) {
-		float cx = floor(q.x / CW) + float(c);
-		float x0 = (cx + 0.5) * CW + (pf_hash(vec2(cx, 17.0)) - 0.5) * 1.5;
-		vec2 cuv = (vec2(floor(x0), floor(q.y)) + 0.5 - view_pos) / view_size;   // 그 기포 줄의 칸 한가운데에서 아래로 센다
-		float hc = -1.0;
-		for (int k = 0; k <= 14; k++) {
-			vec2 su = cuv + vec2(0.0, px.y * float(k));
-			int id = int(textureLod(pf_mat, su, 0.0).r * 255.0 + 0.5);
-			if (id == pf_air_id) break;
-			if (pl_index(su) < 0) { hc = float(k); break; }
-		}
-		if (hc < 0.0) continue;
-		float ytop = floor(q.y) + hc;                     // 녹는 물체 윗면
-		for (int b = 0; b < 3; b++) {
-			float hb = pf_hash(vec2(cx, float(b) * 7.1 + 3.0));
-			float rate = 0.28 + 0.12 * hb;
-			float ph = fract(t * rate + hb + float(b) / 3.0);
-			float r = 0.9 + 0.9 * ph + 0.4 * hb;            // 떠오르며 커짐(지름 2~4칸)
-			float by = ytop - r - ph * 13.0;
-			float bx = x0 + sin(t * 2.5 + cx * 1.7 + float(b) * 2.0) * 0.5 * ph;
-			vec2 d = q - vec2(bx, by);
-			float dist = length(d);
-			if (dist < r) {
-				float v = dist > r - 0.6 ? 1.0 : 2.0;
-				if (d.x < 0.0 && d.y < 0.0 && dist > r * 0.25 && dist < r * 0.6) v = 3.0;
-				res = max(res, v);
+	for (int oy = -3; oy <= 3; oy++) {
+		for (int ox = -3; ox <= 3; ox++) {
+			vec2 cc = c0 + vec2(float(ox), float(oy));
+			vec2 cuv = (cc + 0.5 - view_pos) / view_size;
+			if (!pl_gas_cell(cuv)) continue;
+			if (pl_index(cuv - vec2(0.0, px.y)) < 0) continue;   // 위가 액체여야 액체 속 기포
+			float hx = pf_hash(vec2(cc.x, 5.0));
+			if (pl_fizz_count < 1.0 && hx > pl_fizz_count) continue;   // 1 미만: 세로 줄마다 일부만
+			for (int k = 0; k < 3; k++) {
+				if (float(k) >= ceil(pl_fizz_count)) break;
+				vec2 off = k == 0 ? vec2(0.0) : (k == 1 ? vec2(-1.6, 1.3) : vec2(1.5, 2.2));
+				float r = pl_fizz_size * (k == 0 ? 1.0 : 0.7) * (0.85 + 0.3 * hx);
+				vec2 d = q - (cc + 0.5 + off * pl_fizz_size * 0.8);
+				float dist = length(d);
+				if (dist < r) {
+					float v = dist > r - 0.6 ? 1.0 : 2.0;
+					if (d.x < 0.0 && d.y < 0.0 && dist > r * 0.25 && dist < r * 0.6) v = 3.0;
+					res = max(res, v);
+				}
 			}
 		}
 	}
 	return res;
+}
+vec3 pl_bubble_col(vec3 col, vec3 base, float fz) {
+	if (fz > 2.5) return mix(min(base * 2.0 + 0.2, vec3(1.0)), vec3(1.0), 0.4);
+	if (fz > 1.5) return mix(col, min(base * 1.25 + 0.05, vec3(1.0)), 0.6);
+	if (fz > 0.5) return min(base * 1.9 + 0.12, vec3(1.0));
+	return col;
 }
 
 vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3 bg, sampler2D etex) {
@@ -239,12 +250,7 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 			}
 	// 비침
 	col = mix(col, bg, min(0.85, (pl_clear[li] + pl_dil * 0.3) * clamp(1.0 - depth * 0.08, 0.3, 1.0)));
-	if (st == 1) {   // 산이 녹이는 곳: 굵은 기포가 계속 생겨 떠오름
-		float fz = pl_fizz(q, view_pos, view_size, px, time);
-		if (fz > 2.5) col = mix(min(base * 2.0 + 0.2, vec3(1.0)), vec3(1.0), 0.4);
-		else if (fz > 1.5) col = mix(col, min(base * 1.25 + 0.05, vec3(1.0)), 0.6);
-		else if (fz > 0.5) col = min(base * 1.9 + 0.12, vec3(1.0));
-	}
+	col = pl_bubble_col(col, base, pl_gas_bubble(q, view_pos, view_size, px));   // 액체 속 기포(엔진 기체 칸을 따라감)
 	// 수면 선: 맨 위 칸의 윗점 줄. 물은 얇게 빛나고 짧은 반짝 토막, 산성은 강하게 빛남, 피는 윤기 한 줄
 	if (top && upper) {
 		col = mix(base * 1.5, vec3(1.0), 0.2);

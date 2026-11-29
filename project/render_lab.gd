@@ -11,7 +11,7 @@ const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발
 	"액체", "6 물 붓기", "7 여러 액체", "8 용암과 물",
 	"연기", "9 모닥불 연기", "10 증기와 독가스",
 	"동굴", "11 횃불·화로·모닥불"]
-const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost"]
+const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost", "fizz"]
 # 이름, 비침(투명도: 물 가장 맑음 > 산성 > 점액 > 독 > 기름 > 피 > 용암 불투명), 그리는 방식(pl_style)
 const LIQUIDS := [["water", 0.5, 0], ["oil", 0.12, 6], ["acid", 0.46, 1], ["slime", 0.26, 4], ["blood", 0.05, 3], ["poison", 0.16, 2], ["lava", 0.0, 5]]
 const SLIDERS := [
@@ -42,6 +42,8 @@ const SLIDERS := [
 	["pf_fps", "초당 바뀜", 6.0, 60.0, 24.0],
 	["pf_dots", "한 칸에 점 수", 1.0, 8.0, 1.0],
 	["pl_wave", "물결 세기", 0.0, 2.0, 0.0],
+	["pl_fizz_size", "산 기포 크기(칸)", 0.5, 3.0, 1.5],
+	["pl_fizz_count", "산 기포 수(기체 칸당)", 0.0, 3.0, 1.0],
 	["pl_shine", "물속 빛줄기", 0.0, 1.0, 0.3],
 	["ps_thick", "연기 진하기", 0.2, 6.0, 3.2],
 	["ps_puff", "연기 몽글몽글", 0.0, 1.0, 0.45],
@@ -66,10 +68,10 @@ uniform float glow_max = 1.6;    // 불 바로 옆 최대 밝기
 uniform vec3 glow_col : source_color = vec3(1.0, 0.55, 0.22);
 uniform float backdrop = 1.0;    // 뒤 바위벽(빈 곳 바탕)
 uniform int gas_n = 0;
-uniform int gas_ids[8];
+uniform int gas_ids[12];
 float gas_at(vec2 uv) {   // 이 칸이 기체인가(엔진 원래 기체 그림을 지우려고)
 	int id = int(texture(pf_mat, uv).r * 255.0 + 0.5);
-	for (int i = 0; i < 8; i++) { if (i < gas_n && gas_ids[i] == id) return 1.0; }
+	for (int i = 0; i < 12; i++) { if (i < gas_n && gas_ids[i] == id) return 1.0; }
 	return 0.0;
 }
 uniform vec3 air_col = vec3(0.055, 0.059, 0.086);
@@ -97,11 +99,16 @@ void fragment() {
 		bool open = (air > 0.5 || gas > 0.5 || loose) && !body;
 		vec3 base = open ? bg : c * 0.85;
 		if (liq.a > 0.5) base = liq.rgb;
-		// 액체 속 기체 칸(산이 바위를 녹이며 생긴 연기 등)은 회색 연기가 아니라 그 액체의 밝은 방울로 그린다
+		// 액체 속에 갇힌 기체·빈 칸(산이 녹이며 생긴 연기 등)은 회색 연기가 아니라 그 액체 속 기포로 그린다.
+		// 기포 모양은 둘레 액체 칸이 그리고(pl_gas_bubble), 이 칸 자체는 위 액체 색에 기포 속 색을 입힌다
 		bool fizz = false;
-		if (gas > 0.5) {
+		if ((gas > 0.5 || air > 0.5) && !body) {
 			vec4 la = pl_liquid(UV - vec2(0.0, TEXTURE_PIXEL_SIZE.y), TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg, TEXTURE);
-			if (la.a > 0.5) { fizz = true; base = min(la.rgb * 1.6 + 0.1, vec3(1.0)); }
+			if (la.a > 0.5 && pl_index(UV - vec2(0.0, TEXTURE_PIXEL_SIZE.y)) >= 0) {
+				fizz = true;
+				vec2 qq = floor(view_pos + UV * view_size) + 0.5;
+				base = pl_bubble_col(la.rgb, la.rgb, max(pl_gas_bubble(qq, view_pos, view_size, TEXTURE_PIXEL_SIZE), 2.0));
+			}
 		}
 		if (open && !fizz) {
 			vec4 sm = ps_smoke(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
@@ -187,6 +194,8 @@ func _ready() -> void:
 		gids.append(gid); gcols.append(Vector3(gc.r, gc.g, gc.b))
 	P("gas_n", GASES.size())
 	P("gas_ids", gids)
+	P("pl_gas_n", GASES.size())
+	P("pl_gas_ids", gids)
 	_build_ui()
 	load_scene(1)
 
