@@ -95,7 +95,7 @@ float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, out float b, ou
 float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 view_size, float t, out float uo) {
 	uo = 1.0;
 	float slot = W / n;
-	float jit = (pf_noise(vec2(j * 1.7 + L * 0.31, t * 0.35)) - 0.5) * (n > 1.0 ? 0.6 : 0.15);
+	float jit = (pf_noise(vec2(j * 1.7, t * 0.35)) - 0.5) * (n > 1.0 ? 0.6 : 0.15);
 	float xc = L + (j + 0.5 + jit) * slot;
 	float b; vec2 run;
 	float h = pf_root(vec2(xc, q.y), view_pos, view_size, pf_len + 1.0, b, run);
@@ -104,16 +104,16 @@ float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 
 	float rel = (j + 0.5) / n;
 	float env = 1.0 - pf_peak * pow(abs(rel * 2.0 - 1.0), 1.3) * (n > 1.0 ? 1.0 : 0.0);   // 가운데 혀가 가장 높고 바깥 혀는 낮다(전체가 삼각형)
 	// 혀마다 키가 다르다: 오래 가는 개성(혀 번호로 정해짐) × 천천히 오르내림
-	float pers = 0.55 + 0.55 * pf_hash(vec2(j * 7.3 + 1.0, floor(L * 0.25)));
-	float hv = (1.0 - pf_vary * pf_noise(vec2(j * 3.1 + L * 0.7 + 7.0, t * 1.4))) * (n > 1.0 && abs(rel - 0.5) > 0.2 ? pers : 1.0);
+	float pers = 0.55 + 0.55 * pf_hash(vec2(j * 7.3 + 1.0, n));
+	float hv = (1.0 - pf_vary * pf_noise(vec2(j * 3.1 + 7.0, t * 1.4))) * (n > 1.0 && abs(rel - 0.5) > 0.2 ? pers : 1.0);
 	// 덩어리가 아주 좁으면(옆면에 한두 칸만 타는 곳) 작은 불: 가는 막대가 높이 솟지 않게
 	float thin = mix(0.3, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
 	float H = max(1.5, pf_len * mix(0.6, 1.0, size) * env * hv * thin * pow(b, pf_shape));
 	float u = h / H;
 	uo = u;
 	if (u >= 1.0) return -1.0;
-	float sway = (pf_noise(vec2(j * 0.9 + L * 0.13 + 3.0, t * 0.8 - u * 1.2)) - 0.5) * 2.0 * pf_sway * h;
-	float hw = max(1.2, slot * 0.5 * pf_width * (n > 1.0 ? 2.2 : 1.4)) * (0.8 + 0.4 * pf_hash(vec2(j + 0.3, L)));
+	float sway = (pf_noise(vec2(j * 0.9 + 3.0, t * 0.8 - u * 1.2)) - 0.5) * 2.0 * pf_sway * h;
+	float hw = max(1.2, slot * 0.5 * pf_width * (n > 1.0 ? 2.2 : 1.4)) * (0.8 + 0.4 * pf_hash(vec2(j + 0.3, n)));
 	float w = hw * pow(1.0 - u, 1.4) * (1.0 + pf_bulge * sin(u * 3.14159));   // 아래는 넓게 붙고 위로 갈수록 빠르게 뾰족
 	float lean = -(rel * 2.0 - 1.0) * u * u * slot * pf_lean * (n > 1.0 ? 1.0 : 0.0);   // 바깥 혀는 가운데로 기울어 오른다
 	float dx = abs(q.x - xc - sway - lean) / max(w, 0.01);
@@ -138,22 +138,33 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	if (h0 < 0.0) return vec4(0.0);
 	float W = max(run0.x, 1.0);
 	float L = floor(q.x + ox) - run0.y;
-	float n = max(1.0, floor(W / pf_tsize + 0.5));
-	float slot = W / n;
+	// 혀 개수는 폭에 따라 이어서 바뀐다: 두 개수(n, n+1)의 모양을 섞어서, 폭이 문턱을 넘을 때 혀 배치가 한 프레임에 확 바뀌지 않게
+	float nf = W / pf_tsize;
+	float n = max(1.0, floor(nf));
+	float na = nf < 1.0 ? 0.0 : smoothstep(0.0, 1.0, nf - n);
 	// 핥아 오르는 휨: 높이 올라갈수록 좌우로 S자 물결(위로 흘러감)
 	float lick = (pf_noise(vec2(q.x * 0.12 + 2.0, q.y * 0.2 + t * 2.6)) - 0.5) * 2.0;
 	vec2 qw = vec2(q.x + lick * pf_curl * min(h0, 12.0) * 0.3, q.y);
-	float i = clamp(floor((qw.x - L) / slot), 0.0, n - 1.0);
-	float ua, ub;
-	float heat = pf_tongue(i, n, L, W, qw, view_pos, view_size, t, ua);
-	float u = ua;
-	// 이웃 혀는 둘씩(혀가 넓게 겹치고 휘어서 한 자리 건너까지 닿는다)
-	for (int o = -2; o <= 2; o++) {
-		float j = i + float(o);
-		if (o == 0 || j < 0.0 || j > n - 1.0) continue;
-		float hb = pf_tongue(j, n, L, W, qw, view_pos, view_size, t, ub);
-		if (hb > heat) { heat = hb; u = ub; }
+	float heat = -1.0, u = 1.0;
+	float h1 = -1.0, u1 = 1.0, h2 = -1.0, u2 = 1.0;
+	for (int c = 0; c < 2; c++) {
+		float nn = n + float(c);
+		if (c == 1 && na <= 0.0) break;
+		if (c == 0 && na >= 1.0) continue;
+		float sl = W / nn;
+		float i = clamp(floor((qw.x - L) / sl), 0.0, nn - 1.0);
+		float hm = -1.0, um = 1.0, ub;
+		// 이웃 혀는 둘씩(혀가 넓게 겹치고 휘어서 한 자리 건너까지 닿는다)
+		for (int o = -2; o <= 2; o++) {
+			float j = i + float(o);
+			if (j < 0.0 || j > nn - 1.0) continue;
+			float hb = pf_tongue(j, nn, L, W, qw, view_pos, view_size, t, ub);
+			if (hb > hm) { hm = hb; um = ub; }
+		}
+		if (c == 0) { h1 = hm; u1 = um; } else { h2 = hm; u2 = um; }
 	}
+	heat = mix(h1, h2, na);
+	u = mix(u1, u2, na);
 	// 몸통: 덩어리가 넓을수록 두꺼운 바닥 불이 혀들을 이어 준다
 	float rel0 = clamp((q.x - L) / W, 0.0, 1.0);
 	float bh = pf_bed * clamp(W / 16.0, 0.3, 1.6) * sqrt(max(1.0 - pow(rel0 * 2.0 - 1.0, 2.0), 0.05))
@@ -169,13 +180,14 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 		float size = clamp(W / pf_wide, 0.0, 1.0);
 		float thin = mix(0.3, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
 		float Hc = max(1.5, pf_len * mix(0.6, 1.0, size) * thin * pow(bb, pf_shape));
-		float Hb = Hc * pf_body * (0.9 + 0.2 * pf_noise(vec2(L * 0.3, t * 0.9)));
+		float Hb = Hc * pf_body * (0.9 + 0.2 * pf_noise(vec2(3.0, t * 0.9)));
 		float ubd = hb0 / Hb;
-		if (ubd < 1.0 && n > 1.0) {   // 혀가 하나뿐인 작은 불은 그 혀가 곧 몸통
-			float swb = (pf_noise(vec2(L * 0.11 + 5.0, t * 0.7 - ubd)) - 0.5) * 2.0 * pf_sway * hb0;
+		float bodyw = clamp(nf - 1.0, 0.0, 1.0);   // 혀가 하나뿐인 작은 불은 그 혀가 곧 몸통(폭이 넓어지며 몸통이 서서히 생김)
+		if (ubd < 1.0 && bodyw > 0.0) {
+			float swb = (pf_noise(vec2(5.0, t * 0.7 - ubd)) - 0.5) * 2.0 * pf_sway * hb0;
 			float hwb = W * 0.5 + 1.0;
 			float wb = hwb * pow(1.0 - ubd, 0.7) * (1.0 + pf_bulge * sin(ubd * 3.14159));
-			float hbody = (1.0 - max(abs(qw.x - xcb - swb) / max(wb, 0.01), ubd)) * 0.8;
+			float hbody = (1.0 - max(abs(qw.x - xcb - swb) / max(wb * bodyw, 0.01), ubd)) * 0.8;
 			if (hbody > heat) { heat = hbody; u = ubd * pf_body; }
 		}
 	}
@@ -187,7 +199,7 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 		+ pf_noise(vec2(q.x * 1.6 + 3.0, q.y * 0.5 + t * 6.5)) * 0.1;
 	float f = heat * 1.25 - tb * pf_split * 0.5 * smoothstep(0.1, 0.5, u) + (pf_noise(vec2(q.x * 0.9 + 11.0, q.y * 0.7 + t * 5.0)) - 0.5) * pf_cut;
 	// 짧은 픽셀 돌기: 가장자리 긴 사선에 1×2칸 조각이 붙었다 떨어지며 위로 흐른다
-	f += (pf_hash(vec2(floor(q.x), floor((q.y + t * 5.0) * 0.5))) - 0.5) * pf_nub;
+	f += (pf_noise(vec2(floor(q.x) * 0.9 + 21.0, (q.y + t * 5.0) * 0.5)) - 0.5) * 2.0 * pf_nub;
 	if (f > 0.0) {
 		// 속 색 덩어리: 위로 흐르는 노이즈로 노랑·흰 심 경계를 불규칙하게(테두리 평행선 방지)
 		float nb = pf_noise(vec2(q.x * 0.35 + 51.0, q.y * 0.22 + t * 2.5)) * 0.7 + pf_noise(vec2(q.x * 0.9, q.y * 0.6 + t * 4.0)) * 0.3;

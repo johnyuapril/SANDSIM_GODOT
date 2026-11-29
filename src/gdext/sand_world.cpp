@@ -152,11 +152,12 @@ void SandWorld::upload() {
 			const uint8_t th = (uint8_t)(ff_min * 255.0f);
 			// 아래 줄부터 올라가며: 위쪽 조각(흩날리는 불·꼭대기)은 바로 아래(두 줄까지) 더 넓은 덩어리를 물려받는다
 			std::vector<int> runL((size_t)rw * rh, 0), runW((size_t)rw * rh, 0);
+			if (rsmooth.size() != wsz * 2) rsmooth.assign(wsz * 2, 0.0f);
 			for (int y = rh - 1; y >= 0; y--) {
 				uint8_t *rowp = fd + (int64_t)y * rw * 4;
 				int x = 0;
 				while (x < rw) {
-					if (rowp[x * 4] <= th) { rowp[x * 4 + 2] = 0; rowp[x * 4 + 3] = 0; x++; continue; }
+					if (rowp[x * 4] <= th) { rowp[x * 4 + 2] = 0; rowp[x * 4 + 3] = 0; rsmooth[((size_t)(ry + y) * world->W + rx + x) * 2] = 0.0f; x++; continue; }
 					int e = x;
 					while (e < rw && rowp[e * 4] > th) e++;
 					int bl = x, bw = e - x;
@@ -168,8 +169,13 @@ void SandWorld::upload() {
 					for (int k = x; k < e; k++) {
 						const size_t j = (size_t)y * rw + k;
 						runL[j] = bl; runW[j] = bw;
-						rowp[k * 4 + 2] = (uint8_t)std::min(255, bw);
-						rowp[k * 4 + 3] = (uint8_t)std::min(255, std::max(0, k - bl));
+						// 폭·왼쪽 끝은 앞 프레임과 섞는다: 덩어리가 갑자기 합쳐지거나 갈라져도 혀 배치가 몇 프레임에 걸쳐 바뀌게
+						const size_t g = (size_t)(ry + y) * world->W + rx + k;
+						float &sw = rsmooth[g * 2], &sl = rsmooth[g * 2 + 1];
+						if (sw <= 0.0f) { sw = (float)bw; sl = (float)bl; }
+						else { sw = sw * ff_run_keep + (float)bw * (1.0f - ff_run_keep); sl = sl * ff_run_keep + (float)bl * (1.0f - ff_run_keep); }
+						rowp[k * 4 + 2] = (uint8_t)std::min(255, (int)(sw + 0.5f));
+						rowp[k * 4 + 3] = (uint8_t)std::min(255, std::max(0, (int)((float)k - sl + 0.5f)));
 					}
 					x = e;
 				}

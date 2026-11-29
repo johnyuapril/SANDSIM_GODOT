@@ -152,6 +152,7 @@ func _ready() -> void:
 	P("pf_air_id", sim.material_id("air"))
 	sim.fire_field_id = sim.material_id("fire")
 	sim.fire_field_min = 0.4
+	sim.fire_field_keep = 0.88   # 불 바탕을 여러 프레임에 걸쳐 섞는다: 불 덩어리 모양이 프레임마다 튀지 않게
 	var ids := PackedInt32Array(); var cols := PackedVector3Array(); var clr := PackedFloat32Array()
 	for l in LIQUIDS:
 		var id: int = sim.material_id(l[0])
@@ -328,7 +329,7 @@ func _cell_at_mouse() -> Vector2i:
 	return Vector2i(int(p.x), int(p.y))
 
 func _physics_process(_dt: float) -> void:
-	if keepers.size() > 0 and Engine.get_physics_frames() % 20 == 0:
+	if keepers.size() > 0 and Engine.get_physics_frames() % 6 == 0:   # 연료를 자주 채워 횃불·모닥불이 꺼졌다 켜지며 번쩍이지 않게
 		var wood := M("wood")
 		for k in keepers:
 			for y in range(k[1], k[3] + 1):

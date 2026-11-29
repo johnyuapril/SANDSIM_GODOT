@@ -130,6 +130,8 @@ public:
 	void set_fire_field_min(float v) { ff_min = std::max(0.0f, std::min(0.95f, v)); }   // 덩어리로 칠 바탕 세기(셰이더 pf_min과 같게)
 	float get_fire_field_min() const { return ff_min; }
 	void set_fire_field_keep(float v) { ff_keep = std::max(0.0f, std::min(0.95f, v)); }
+	float ff_run_keep = 0.8f;      // 불 덩어리 폭·위치를 앞 프레임과 섞는 비율
+	std::vector<float> rsmooth;     // 칸마다 섞인 덩어리 폭·왼쪽 끝
 	float get_fire_field_keep() const { return ff_keep; }
 	Ref<Image> render_image();
 	PackedByteArray get_material_bytes() const;   // 칸마다 물질 번호 1바이트 (셰이더용)
