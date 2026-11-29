@@ -23,13 +23,14 @@ const SLIDERS := [
 	["pf_core", "흰빛 심 크기", 0.0, 1.5, 0.1],
 	["pf_lean", "바깥 혀 기울기", 0.0, 1.5, 0.6],
 	["pf_cool", "위로 붉어짐", 0.0, 1.5, 0.35],
+	["pf_flare", "물체 밖으로 퍼짐", 0.0, 2.0, 0.45],
 	["pf_body", "아래 몸통 높이", 0.0, 1.0, 0.4],
 	["pf_nub", "가장자리 돌기", 0.0, 0.5, 0.1],
 	["pf_bulge", "아래 볼록함", 0.0, 1.0, 0.35],
 	["pf_dig", "연료 속으로 파고듦(칸)", 0.0, 4.0, 1.8],
 	["pf_bed", "몸통 높이", 0.0, 12.0, 2.0],
 	["pf_min", "작은 불 무시", 0.0, 0.8, 0.4],
-	["pf_shape", "작은 불 높이 곡선", 0.0, 2.0, 0.3],
+	["pf_shape", "작은 불 높이 곡선", 0.0, 2.0, 0.7],
 	["pf_sway", "휨", 0.0, 1.0, 0.25],
 	["pf_curl", "핥아 오르는 휨", 0.0, 1.5, 0.6],
 	["pf_split", "끝 갈라짐", 0.0, 1.5, 0.9],
@@ -84,28 +85,35 @@ void fragment() {
 		vec3 bg = mix(vec3(0.045, 0.045, 0.07), mix(vec3(0.16, 0.11, 0.08), vec3(0.24, 0.16, 0.11), step(0.55, rn)), backdrop);
 		vec4 liq = pl_liquid(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg);
 		float gas = gas_at(UV);
-		vec3 base = (air > 0.5 || fire > 0.5 || gas > 0.5) ? bg : c * 0.85;
+		// 타는 연료(나무 등)는 연료 그대로 그리고 불꽃은 그 위 빈 곳에만 — 타는 가지 전체가 네모난 불덩이로 칠해졌다가
+		// 떨어져 나가는 순간 사라지며 번쩍이지 않게. 날리는 불 알갱이 칸만 빈 곳으로 본다
+		bool burning = textureLod(pf_mat, UV, 0.0).g > 0.0;
+		// 떨어지는 덩어리(강체)는 물질 그림에 없고 엔진 색으로만 그려진다. 타는 덩어리는 엔진이 밝은 불색으로 칠해서
+		// 한두 프레임 네모난 불덩이처럼 번쩍이므로, 불색이면 타는 연료처럼(그을린 결 + 빛나는 틈) 그린다
+		bool body = int(textureLod(pf_mat, UV, 0.0).r * 255.0 + 0.5) == pf_air_id && air < 0.5;
+		if (body && c.r > 0.6 && c.g > 0.2 && c.b < 0.5) { burning = true; c = vec3(0.36, 0.24, 0.14); }
+		bool loose = fire > 0.5 && !burning;
+		bool open = (air > 0.5 || gas > 0.5 || loose) && !body;
+		vec3 base = open ? bg : c * 0.85;
 		if (liq.a > 0.5) base = liq.rgb;
-		if (air > 0.5 || gas > 0.5 || fire > 0.5) {
+		if (open) {
 			vec4 sm = ps_smoke(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
 			base = mix(base, sm.rgb, sm.a);
 		}
-		// 불꽃 밖의 불 칸: 타는 연료는 숯불색, 날리는 불 알갱이는 칸 가운데 점 하나(작은 불티)
-		if (fire > 0.5 && f.a < 0.5) {
+		if (burning) {   // 타는 연료: 나무 결이 그을리고 빛나는 틈이 천천히 일렁인다
+			vec2 cq = floor((view_pos + UV * view_size) * pf_dots);
+			float en = pf_noise(cq * vec2(0.35, 0.9) + vec2(0.0, TIME * 0.7)) * 0.7 + pf_noise(cq * 0.8 + TIME * 1.3) * 0.3;
+			base = en > 0.74 ? pf_c2 : (en > 0.58 ? pf_ember : c * 0.45);
+		}
+		// 날리는 불 알갱이(불꽃 밖): 칸 가운데 점 하나(작은 불티)
+		if (loose && f.a < 0.5) {
 			vec2 fc = fract(view_pos + UV * view_size);
-			bool burning = textureLod(pf_mat, UV, 0.0).g > 0.0;
-			if (burning) {   // 숯불: 어두운 나무 결에 빛나는 틈이 천천히 일렁인다
-				vec2 cq = floor((view_pos + UV * view_size) * pf_dots);
-				float en = pf_noise(cq * vec2(0.35, 0.9) + vec2(0.0, TIME * 0.7)) * 0.7 + pf_noise(cq * 0.8 + TIME * 1.3) * 0.3;
-				base = en > 0.66 ? pf_c4 : (en > 0.52 ? pf_c2 : (en > 0.36 ? pf_ember : pf_ember * 0.45));
-			}
-			else if (abs(fc.x - 0.5) < 0.25 && abs(fc.y - 0.5) < 0.25) base = pf_c1;
+			if (abs(fc.x - 0.5) < 0.25 && abs(fc.y - 0.5) < 0.25) base = pf_c1;
 		}
 		// 불빛: 불 둘레를 넓게 주황으로 밝힌다(지형·뒤 벽·연기 모두)
 		float L = pf_light(UV);
 		base *= amb + glow_col * glow_max * (1.0 - exp(-L * glow));   // 멀리까지 퍼지되 불 바로 옆이 하얗게 타지 않게
-		// 불꽃은 빈 곳·기체·타는 칸 위에만(타지 않는 벽·나무는 가리지 않음)
-		bool open = air > 0.5 || gas > 0.5 || fire > 0.5;
+		// 불꽃은 빈 곳·기체·날리는 불 위에만. 막힌 칸(타는 연료 포함)은 윗면만 불꽃이 들쭉날쭉 파고든다
 		vec4 fi = open ? vec4(0.0) : pf_flame_into(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);   // 불 아래 끝이 연료 속으로
 		COLOR = vec4(open ? mix(base, f.rgb, f.a) : mix(base, fi.rgb, fi.a), 1.0);
 		if (sil > 0.5) COLOR = vec4(open && f.a > 0.5 ? vec3(0.0) : vec3(0.82), 1.0);
@@ -310,7 +318,7 @@ func load_scene(n: int) -> void:
 			box(53, g - 15, 54, g, "rock"); box(66, g - 15, 67, g, "rock")
 			keepers.append([52, g - 21, 68, g - 19])
 			box(158, g - 66, 162, g - 64, "rock")
-			box(159, g - 80, 161, g - 67, "rock")
+			box(159, g - 80, 161, g, "rock")   # 횃불 기둥은 바닥까지(떠 있는 돌은 엔진이 떨어지는 덩어리로 바꿔 한 프레임씩 사라진다)
 			keepers.append([158, g - 84, 162, g - 81])
 			box(232, g - 4, 239, g, "rock"); box(261, g - 4, 268, g, "rock")
 			keepers.append([240, g - 5, 260, g - 1])

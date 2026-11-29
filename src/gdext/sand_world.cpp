@@ -152,23 +152,44 @@ void SandWorld::upload() {
 			const uint8_t th = (uint8_t)(ff_min * 255.0f);
 			// 아래 줄부터 올라가며: 위쪽 조각(흩날리는 불·꼭대기)은 바로 아래(두 줄까지) 더 넓은 덩어리를 물려받는다
 			std::vector<int> runL((size_t)rw * rh, 0), runW((size_t)rw * rh, 0);
+			std::vector<int> ownL((size_t)rw * rh, 0), ownW((size_t)rw * rh, 0);
 			if (rsmooth.size() != wsz * 2) rsmooth.assign(wsz * 2, 0.0f);
+			if (fuelmem.size() != wsz) fuelmem.assign(wsz, 0.0f);
+			// 덩어리는 실제로 타는 칸(연료)으로만 잡는다: 흐린 불 바탕은 연료 바깥 몇 칸까지 번져 있어서,
+			// 그걸로 잡으면 불 밑동이 타는 물체를 벗어나 공중에 일자로 뜬다. 두 칸 이하 틈은 이어 준다
+			std::vector<uint8_t> fuel(rw);
 			for (int y = rh - 1; y >= 0; y--) {
 				uint8_t *rowp = fd + (int64_t)y * rw * 4;
+				const uint8_t *m = fmask.data() + (size_t)y * rw;
+				// 연료는 몇 프레임 기억한다: 타는 칸이 한 프레임 비어도(불이 옮겨 붙는 순간 등) 불꽃이 통째로 꺼졌다 켜지지 않게
+				for (int x = 0; x < rw; x++) {
+					float &fm = fuelmem[(size_t)(ry + y) * world->W + rx + x];
+					fm = m[x] >= 4 ? std::min(1.0f, fm + 0.25f) : fm * 0.8f;   // 새로 붙은 불은 두 프레임 넘게 타야 연료로(한 프레임 반짝 불 무시)
+					fuel[x] = fm > 0.3f ? 1 : 0;
+				}
+				for (int x = 1; x < rw - 1; x++) {
+					if (fuel[x]) continue;
+					bool l = false, r = false;
+					const float *fr = fuelmem.data() + (size_t)(ry + y) * world->W + rx;
+					for (int k = 1; k <= 2; k++) { if (x - k >= 0 && fr[x - k] > 0.3f) l = true; if (x + k < rw && fr[x + k] > 0.3f) r = true; }
+					if (l && r) fuel[x] = 1;
+				}
 				int x = 0;
 				while (x < rw) {
-					if (rowp[x * 4] <= th) { rowp[x * 4 + 2] = 0; rowp[x * 4 + 3] = 0; rsmooth[((size_t)(ry + y) * world->W + rx + x) * 2] = 0.0f; x++; continue; }
+					if (!fuel[x] || rowp[x * 4] <= th) { rowp[x * 4 + 2] = 0; rowp[x * 4 + 3] = 0; rsmooth[((size_t)(ry + y) * world->W + rx + x) * 2] = 0.0f; x++; continue; }
 					int e = x;
-					while (e < rw && rowp[e * 4] > th) e++;
+					while (e < rw && fuel[e] && rowp[e * 4] > th) e++;
 					int bl = x, bw = e - x;
 					for (int dy = 1; dy <= 2 && y + dy < rh; dy++)
 						for (int k = x; k < e; k++) {
 							const size_t j = (size_t)(y + dy) * rw + k;
-							if (runW[j] > bw) { bw = runW[j]; bl = runL[j]; }
+							// 바로 아래 두 줄의 '제 덩어리'만 물려받는다(물려받은 값을 또 물려주지 않음). 사슬처럼 이어 받으면
+							// 바닥 불 위에 선 나무 기둥 꼭대기까지 바닥 불 폭이 올라가 공중에 네모 불덩이가 생긴다
+							if (ownW[j] > bw) { bw = ownW[j]; bl = ownL[j]; }
 						}
 					for (int k = x; k < e; k++) {
 						const size_t j = (size_t)y * rw + k;
-						runL[j] = bl; runW[j] = bw;
+						runL[j] = bl; runW[j] = bw; ownL[j] = x; ownW[j] = e - x;
 						// 폭·왼쪽 끝은 앞 프레임과 섞는다: 덩어리가 갑자기 합쳐지거나 갈라져도 혀 배치가 몇 프레임에 걸쳐 바뀌게
 						const size_t g = (size_t)(ry + y) * world->W + rx + k;
 						float &sw = rsmooth[g * 2], &sl = rsmooth[g * 2 + 1];

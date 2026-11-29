@@ -19,6 +19,8 @@ func _init() -> void:
 		if a.begins_with("sil="): silv = float(a.substr(4))
 		if a.begins_with("dots="): dots = float(a.substr(5))
 		if a == "seq=1": AT = range(200, 260)
+		if a == "seq=2": AT = range(60, 360)
+		if a.begins_with("at="): AT = [int(a.substr(3))]
 	lab = load("res://render_lab.tscn").instantiate()
 	root.add_child(lab)
 	physics_frame.connect(_tick)
@@ -30,6 +32,11 @@ func _tick() -> void:
 		lab.P("sil", silv)
 		if dots > 0.0: lab.P("pf_dots", dots)
 		if OS.get_cmdline_user_args().has("frozen=1"): lab.P("pf_rise", 0.0)
+		if OS.get_cmdline_user_args().has("raw=1"): lab.P("on", 0.0)
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("p:"):
+				var kv: PackedStringArray = a.substr(2).split("=")
+				lab.P(kv[0], float(kv[1]))
 	if f in AT:
 		var idx: int = AT.find(f)
 		await RenderingServer.frame_post_draw

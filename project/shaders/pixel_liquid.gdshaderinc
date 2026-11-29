@@ -31,6 +31,7 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	// 출렁임: 가로 위치와 시간에 따라 -1, 0, +1점
 	float w = (sin(q.x * 0.55 + t * 2.6) * 0.6 + sin(q.x * 1.37 - t * 1.9) * 0.4) * pl_wave;
 	if (li < 0) {
+		if (int(textureLod(pf_mat, uv, 0.0).r * 255.0 + 0.5) != pf_air_id) return vec4(0.0);   // 물결은 공기 칸에만
 		// 바로 아래가 액체 수면이면, 물결이 솟을 때 아랫점 줄을 액체로 채운다
 		int below = pl_index(uv + vec2(0.0, px.y));
 		if (below >= 0 && !upper && w > 0.55) {
@@ -40,8 +41,11 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	}
 	// 수면에서 몇 칸 아래인가
 	float depth = 0.0;
+	// 위로 빈 곳(공기)이 나올 때까지 센다: 액체 속에 섞인 다른 액체·알갱이 한 칸을 수면으로 착각하면
+	// 그 아래로 밝은 수면 줄과 세로 막대(올챙이 모양)가 생기므로, 공기가 아닌 칸은 모두 물 속으로 본다
 	for (int k = 1; k <= 8; k++) {
-		if (pl_index(uv - vec2(0.0, px.y * float(k))) == li) depth += 1.0; else break;
+		int id = int(textureLod(pf_mat, uv - vec2(0.0, px.y * float(k)), 0.0).r * 255.0 + 0.5);
+		if (id != pf_air_id) depth += 1.0; else break;
 	}
 	bool top = depth < 0.5;
 	if (top && upper && w < -0.55) return vec4(bg, 1.0);   // 물결이 꺼질 때 윗점 줄은 빈 곳
@@ -61,9 +65,9 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	if (depth < 1.5) col = base * 1.12;
 	else if (depth < 6.0) col = base * 0.92;
 	else col = base * 0.68;
-	// 속 빛줄기: 비스듬히 천천히 흐르는 밝은 띠
-	float band = pf_noise(vec2(q.x * 0.3 + q.y * 0.2 + t * 0.35, q.y * 0.08));
-	if (abs(band - 0.5) < 0.025 && depth > 1.5) col = mix(col, base * 1.5, pl_shine);
+	// 속 결: 비스듬한 줄무늬 대신 크고 느린 얼룩 두 단계(칸 단위, 어색한 선이 생기지 않게)
+	float blob = pf_noise(vec2(floor(cell.x) * 0.09 + t * 0.12, floor(cell.y) * 0.12 - t * 0.05));
+	if (blob > 0.62 && depth > 1.5) col = mix(col, base * 1.25, pl_shine);
 	// 비침
 	col = mix(col, bg, pl_clear[li] * clamp(1.0 - depth * 0.08, 0.3, 1.0));
 	// 수면 테두리: 맨 위 칸의 윗점 줄은 밝게, 가끔 반짝

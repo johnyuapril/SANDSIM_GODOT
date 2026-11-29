@@ -17,7 +17,7 @@
 
 uniform float pf_len : hint_range(2.0, 60.0) = 28.0;      // 센 불의 혀 높이(칸)
 uniform float pf_min : hint_range(0.0, 0.8) = 0.4;        // 이보다 옅은 불 바탕은 불길을 세우지 않음(혼자 날리는 알갱이)
-uniform float pf_shape : hint_range(0.0, 2.0) = 0.3;      // 바탕 세기 → 혀 높이 곡선(작을수록 작은 불도 높게)
+uniform float pf_shape : hint_range(0.0, 2.0) = 0.7;      // 바탕 세기 → 혀 높이 곡선(작을수록 작은 불도 높게)
 uniform float pf_tsize : hint_range(1.0, 16.0) = 8.0;     // 혀 하나 자리 폭(칸): 덩어리 폭 / 이 값 = 혀 개수
 uniform float pf_wide : hint_range(4.0, 120.0) = 40.0;    // 이 폭(칸) 이상이면 넓은 화재(가장 높고 둥근 지붕 모양)
 uniform float pf_width : hint_range(0.2, 1.2) = 0.8;     // 혀 밑동 반폭(자리 폭에 대한 비율)
@@ -28,6 +28,7 @@ uniform float pf_peak : hint_range(0.0, 1.0) = 0.55;     // 가운데 혀보다 
 uniform float pf_core : hint_range(0.0, 1.5) = 0.1;      // 뿌리 쪽 흰빛·노랑 심 크기
 uniform float pf_lean : hint_range(0.0, 1.5) = 0.6;      // 바깥 혀가 가운데로 기우는 정도
 uniform float pf_cool : hint_range(0.0, 1.5) = 0.35;
+uniform float pf_flare : hint_range(0.0, 2.0) = 0.45;    // 타는 물체 밖으로 높이당 퍼지는 폭
 uniform float pf_body : hint_range(0.0, 1.0) = 0.4;     // 아래 한 덩어리 몸통 높이(가운데 혀 높이에 대한 비율)
 uniform float pf_nub : hint_range(0.0, 0.5) = 0.1;      // 가장자리 짧은 픽셀 돌기      // 위로 갈수록 붉어지는 정도        // 혀 사이를 잇는 몸통 높이(칸, 넓은 불일수록 두껍게)
 uniform float pf_sway : hint_range(0.0, 1.0) = 0.25;
@@ -71,6 +72,12 @@ vec3 pf_pal(float h) {
 	if (h > pf_band2.y) col = pf_c5;
 	return col;
 }
+uniform int pf_air_id = 0;
+bool pf_open_at(vec2 uv) {
+	vec4 m = textureLod(pf_mat, uv, 0.0);
+	int id = int(m.r * 255.0 + 0.5);
+	return id == pf_air_id || (id == pf_fire_id && m.g <= 0.0);   // 타는 연료는 막힌 칸(불꽃은 그 윗면에서 선다)
+}
 // 아래로 한 칸씩 훑어 불 바탕(뿌리)을 찾는다: 뿌리 칸 윗면까지 높이(점 단위로 이어짐), 바탕 세기(뿌리와 그 아래 두 칸 중 큰 값),
 // run = 뿌리 줄의 불 덩어리 (폭, 왼쪽 끝에서 거리) — 엔진이 계산해 준 값
 float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, out float b, out vec2 run) {
@@ -81,7 +88,9 @@ float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, out float b, ou
 		if (fk > maxh + 1.0) break;
 		vec2 c = (vec2(floor(q.x) + 0.5, cy + fk + 0.5) - view_pos) / view_size;
 		vec4 f = textureLod(pf_field, c, 0.0);
-		if (f.r > pf_min) {
+		// 뿌리는 지금 그 자리에 실제로 있는 연료 칸 위에만(엔진이 덩어리로 잡은 곳). 떨어져 나간 가지가 남긴
+		// 불 바탕 위에 빈 공중 불덩이가 몇 프레임 떠 있다 사라지며 번쩍이지 않게
+		if (f.r > pf_min && f.b > 0.0 && (!pf_open_at(c) || !pf_open_at(c + vec2(0.0, 1.0 / view_size.y)))) {   // 맨 윗칸이 막 타서 비어도 바로 아래 연료가 있으면 뿌리
 			vec2 d = vec2(0.0, 1.0 / view_size.y);
 			float v = max(f.r, max(textureLod(pf_field, c + d, 0.0).r, textureLod(pf_field, c + d * 2.0, 0.0).r));
 			b = (v - pf_min) / (1.0 - pf_min);
@@ -97,9 +106,19 @@ float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 
 	float slot = W / n;
 	float jit = (pf_noise(vec2(j * 1.7, t * 0.35)) - 0.5) * (n > 1.0 ? 0.6 : 0.15);
 	float xc = L + (j + 0.5 + jit) * slot;
-	float b; vec2 run;
-	float h = pf_root(vec2(xc, q.y), view_pos, view_size, pf_len + 1.0, b, run);
-	if (h < 0.0) return -1.0;
+	// 혀 뿌리는 혀 가운데 양옆 두 세로줄에서 찾아 섞는다: 혀가 조금씩 옮겨 가다 연료 끝을 넘을 때
+	// 한 줄에서만 찾으면 뿌리가 있다/없다로 바로 바뀌어 큰 혀가 한 프레임에 생겼다 사라진다
+	float xa = floor(xc - 0.5) + 0.5;
+	float wa = 1.0 - (xc - xa);
+	float ba, bb2; vec2 run;
+	float ha = pf_root(vec2(xa, q.y), view_pos, view_size, pf_len + 1.0, ba, run);
+	float hb = pf_root(vec2(xa + 1.0, q.y), view_pos, view_size, pf_len + 1.0, bb2, run);
+	if (ha < 0.0 && hb < 0.0) return -1.0;
+	float h, b, cover;
+	if (ha >= 0.0 && hb >= 0.0) { h = mix(hb, ha, wa); b = mix(bb2, ba, wa); cover = 1.0; }
+	else if (ha >= 0.0) { h = ha; b = ba; cover = wa; }
+	else { h = hb; b = bb2; cover = 1.0 - wa; }
+	b *= smoothstep(0.0, 0.6, cover);   // 연료 끝에 걸친 만큼만 키가 선다
 	float size = clamp(W / pf_wide, 0.0, 1.0);                  // 0 = 작은 불, 1 = 넓은 화재
 	float rel = (j + 0.5) / n;
 	float env = 1.0 - pf_peak * pow(abs(rel * 2.0 - 1.0), 1.3) * (n > 1.0 ? 1.0 : 0.0);   // 가운데 혀가 가장 높고 바깥 혀는 낮다(전체가 삼각형)
@@ -138,6 +157,10 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	if (h0 < 0.0) return vec4(0.0);
 	float W = max(run0.x, 1.0);
 	float L = floor(q.x + ox) - run0.y;
+	// 밑동은 타는 물체 폭 안에서만: 덩어리 바깥으로는 높이에 비례해서만 퍼진다(바닥이 공중에 일자로 뜨지 않게)
+	float dout = max(max(L - q.x, q.x - (L + W)), 0.0);
+	float dclip = max(dout - 0.3 - h0 * pf_flare, 0.0);   // 바깥으로 넘친 만큼 열기를 깎아 둥글게(세로로 자르지 않게)
+	if (dclip > 3.0) return vec4(0.0);
 	// 혀 개수는 폭에 따라 이어서 바뀐다: 두 개수(n, n+1)의 모양을 섞어서, 폭이 문턱을 넘을 때 혀 배치가 한 프레임에 확 바뀌지 않게
 	float nf = W / pf_tsize;
 	float n = max(1.0, floor(nf));
@@ -175,8 +198,9 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	{
 		float bb; vec2 br;
 		float xcb = L + W * 0.5;
-		float hb0 = pf_root(vec2(xcb, q.y), view_pos, view_size, pf_len + 1.0, bb, br);
-		if (hb0 < 0.0) { hb0 = h0; bb = b0; }
+		// 몸통 높이는 이 점의 뿌리(이 덩어리가 있는 줄)에서 잰다. 가운데 세로줄에서 따로 찾으면 그 줄에 걸린
+		// 다른 물체(바닥 불 위의 타는 나무 기둥 등) 높이에서 덩어리 폭만 한 네모 몸통이 공중에 생긴다
+		float hb0 = h0; bb = b0;
 		float size = clamp(W / pf_wide, 0.0, 1.0);
 		float thin = mix(0.3, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
 		float Hc = max(1.5, pf_len * mix(0.6, 1.0, size) * thin * pow(bb, pf_shape));
@@ -191,6 +215,7 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 			if (hbody > heat) { heat = hbody; u = ubd * pf_body; }
 		}
 	}
+	heat -= dclip * 0.45;
 	if (heat <= -0.3) return vec4(0.0);
 	// 갈라지는 불길: 세로로 길쭉하고 위로 흐르는 난류로 바깥(열기 낮은 곳)일수록 깊게 깎는다
 	//  → 혀 끝이 가늘게 여러 갈래로 갈라지고, 위로 떨어져 나가며 핥아 오른다
@@ -216,13 +241,7 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 }
 // 불 아래 끝: 불꽃을 연료(나무 등) 윗면 속으로 들쭉날쭉하게 끌어내린다. 그 아래 한 칸은 달아오른 숯빛.
 // 막힌 칸(빈 곳·불·타는 칸이 아닌 곳)에서 부른다 → vec4 (a = 1이면 그 색으로 덮음). 칸 경계에서 불이 잘려 떠 보이지 않게
-uniform int pf_air_id = 0;
 uniform float pf_dig : hint_range(0.0, 4.0) = 1.8;       // 불이 연료 속으로 파고드는 깊이(칸)
-bool pf_open_at(vec2 uv) {
-	vec4 m = textureLod(pf_mat, uv, 0.0);
-	int id = int(m.r * 255.0 + 0.5);
-	return id == pf_air_id || id == pf_fire_id || m.g > 0.0;
-}
 vec4 pf_flame_into(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	if (pf_dig <= 0.0) return vec4(0.0);
 	vec2 cell = view_pos + uv * view_size;

@@ -699,7 +699,11 @@ void SandBodies::collapse() {
 				if (anchored) break;
 			}
 			if (anchored) { for (int j : comp) anch[j] = visitId; for (int j : stack) anch[j] = visitId; }
-			else if ((int)comp.size() >= RES * RES) { if (!S->shatterSmall(comp)) fromCells(comp); }
+			else if ((int)comp.size() >= RES * RES) {
+				// 새 덩어리는 바로 찍어 둔다: 안 찍으면 이번 틱 그림(물질 그림 포함)에서 그 자리가 한 프레임 비어서
+				// 나무·횃불이 통째로 사라졌다 나타나고, 그 빈자리에 불꽃이 번쩍 솟는다
+				if (!S->shatterSmall(comp)) { SBody *nb = fromCells(comp); if (nb) stamp(*nb, false); }
+			}
 		}
 	}
 }
