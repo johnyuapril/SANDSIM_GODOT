@@ -21,7 +21,7 @@
   - `project/` 엔진 실험 프로젝트. **렌더 실험장** = `project/render_lab.tscn` / `render_lab.gd`
   - `project/shaders/` 공용 도트 렌더 셰이더: `pixel_fire_v2`(불, 현재 사용), `pixel_fire`(옛 불, V로 비교),
     `pixel_light`(불빛), `pixel_liquid`(액체), `pixel_smoke`(연기)
-  - `project/sandsim/data/materials.json` 물질 표 (실험장용)
+  - `project/sandsim/data/materials_lab.json` 물질 표 (실험장용, `materials.json`은 원본 비교 시험용이라 그대로 둔다)
   - `games/cave_riot/` 게임 **동굴 난장** (PC 횡스크롤 액션). 자체 `bin/`, `data/materials.json`을 가진다.
 
 ## 3. 사용자 PC로 옮기기
@@ -90,6 +90,7 @@ xvfb-run -a -s "-screen 0 1700x900x24" <godot 4.5.1 linux> --path . --rendering-
 
 ## 7. 변경 기록 (최신이 위, 한 줄씩)
 
+- 2026-11-29 실험장은 이제 `materials_lab.json`(물질표 사본 + `lavacrust` 뜬 용암석: 가루, dens 7이라 용암 위에 뜸)을 읽는다. 물질 값 바꿀 때 이쪽을 고친다. 용암+물 → 뜬 용암석, 그 위 물은 끓어 증기, 용암에 닿은 쪽은 천천히 다시 녹음(reactions_lab). 용암 셰이더의 검은 판 무늬 제거. 산성: 녹는 물체 위에서 굵은 기포가 계속 생겨 떠오름(`pl_fizz`), 액체 속 기체 칸은 그 액체의 밝은 방울로. 넓은 불(혀 `pf_world_n`=4개 이상)은 혀 자리를 세상 격자에 고정해 기름 불이 정신없이 흔들리던 것 수정(프레임 사이 변화 4.5→1.8).
 - 2026-11-29 산성·점액 얼룩 무늬 제거(산성은 그냥 맑게 비침, 비침 0.38→0.46). 액체 무늬는 같은 액체가 5×5에 충분할 때만(`pl_purity`) 그려 다른 액체와 만나는 곳에서 뚝 잘리지 않게.
 - 2026-11-29 **주의**: `project/sandsim/data/reactions.json`은 원본 JS 비교 시험(CI `test`)에 쓰이므로 바꾸지 않는다. 실험장 전용 반응 변경은 `reactions_lab.json`에(render_lab이 `reactions_path`로 읽음). 용암+물 blob [4,6]을 그쪽으로 옮김.
 - 2026-11-29 불 옆면: `pf_side_flame`(타는 옆면에 2~3칸 두께로 붙고 위로 꼬리, `pf_side_reach`·`pf_side_tail`), 기존 pf_flame → pf_flame_top. 액체: 얼룩 무늬 제거·물결 기본 0, 액체별 그리기 `pl_style`(0 물 깊이 띠·수포, 1 산성 빛 테두리·꼬리 기포, 2 독 소용돌이, 3 피 윤기, 4 점액 큰 방울, 5 용암 굳은 판·빛 틈·덩이, 6 기름), 투명도 물 0.5 > 산성 0.38 > 점액 0.26 > 독 0.16 > 기름 0.12 > 피 0.05 > 용암 0. 희석: 엔진 물질 그림 B = 녹는 액체의 진하기(conc), 셰이더가 5×5 평균으로 옅어지는 색. 용암+물 반응 blob [4,6](두꺼운 용암석·많은 증기). 장면 14 = 피·산에 물, 15 = 액체 모양 비교.

@@ -97,7 +97,13 @@ void fragment() {
 		bool open = (air > 0.5 || gas > 0.5 || loose) && !body;
 		vec3 base = open ? bg : c * 0.85;
 		if (liq.a > 0.5) base = liq.rgb;
-		if (open) {
+		// 액체 속 기체 칸(산이 바위를 녹이며 생긴 연기 등)은 회색 연기가 아니라 그 액체의 밝은 방울로 그린다
+		bool fizz = false;
+		if (gas > 0.5) {
+			vec4 la = pl_liquid(UV - vec2(0.0, TEXTURE_PIXEL_SIZE.y), TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME, bg, TEXTURE);
+			if (la.a > 0.5) { fizz = true; base = min(la.rgb * 1.6 + 0.1, vec3(1.0)); }
+		}
+		if (open && !fizz) {
 			vec4 sm = ps_smoke(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);
 			base = mix(base, sm.rgb, sm.a);
 		}
@@ -135,6 +141,7 @@ var on := true
 
 func _ready() -> void:
 	sim = SandWorld.new()
+	sim.materials_path = "res://sandsim/data/materials_lab.json"   # 실험장용 물질표(뜬 용암석 추가)
 	sim.reactions_path = "res://sandsim/data/reactions_lab.json"   # 실험장용 반응표(용암+물이 두껍게 굳음). 원본 비교 시험은 reactions.json을 그대로 씀
 	sim.grid_width = GW
 	sim.grid_height = GH

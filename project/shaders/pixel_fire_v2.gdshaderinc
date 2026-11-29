@@ -104,11 +104,13 @@ float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, float wmin, out
 	return -1.0;
 }
 // 혀 하나: 덩어리(왼쪽 끝 L, 폭 W)를 n 자리로 나눈 j번째 혀가 점 q를 얼마나 깊이 덮는지(1 = 속, 0 = 테두리, 음수 = 밖)
-float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 view_size, float t, out float uo) {
+// wm = 1: 넓은 불(기름 웅덩이 등)은 혀 자리를 세상 좌표 격자(pf_tsize)에 고정한다. 덩어리 끝이 매 프레임 한두 칸씩 움직이거나
+// 폭이 바뀔 때 덩어리 기준으로 나누면 모든 혀가 한꺼번에 옆으로 미끄러지고 개성(키)이 뒤바뀌어 정신없이 흔들린다
+float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 view_size, float t, float wm, out float uo) {
 	uo = 1.0;
-	float slot = W / n;
+	float slot = wm > 0.5 ? pf_tsize : W / n;
 	float jit = (pf_noise(vec2(j * 1.7, t * 0.35)) - 0.5) * (n > 1.0 ? 0.6 : 0.15);
-	float xc = L + (j + 0.5 + jit) * slot;
+	float xc = wm > 0.5 ? (j + 0.5 + jit) * slot : L + (j + 0.5 + jit) * slot;
 	// 혀 뿌리는 혀 가운데 양옆 두 세로줄에서 찾아 섞는다: 혀가 조금씩 옮겨 가다 연료 끝을 넘을 때
 	// 한 줄에서만 찾으면 뿌리가 있다/없다로 바로 바뀌어 큰 혀가 한 프레임에 생겼다 사라진다
 	float xa = floor(xc - 0.5) + 0.5;
@@ -125,10 +127,10 @@ float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 
 	else { h = hb; b = bb2; cover = 1.0 - wa; }
 	b *= smoothstep(0.0, 0.6, cover);   // 연료 끝에 걸친 만큼만 키가 선다
 	float size = clamp(W / pf_wide, 0.0, 1.0);                  // 0 = 작은 불, 1 = 넓은 화재
-	float rel = (j + 0.5) / n;
+	float rel = wm > 0.5 ? clamp((j + 0.5) * slot - L, 0.0, W) / W : (j + 0.5) / n;
 	float env = 1.0 - pf_peak * pow(abs(rel * 2.0 - 1.0), 1.3) * (n > 1.0 ? 1.0 : 0.0);   // 가운데 혀가 가장 높고 바깥 혀는 낮다(전체가 삼각형)
 	// 혀마다 키가 다르다: 오래 가는 개성(혀 번호로 정해짐) × 천천히 오르내림
-	float pers = 0.55 + 0.55 * pf_hash(vec2(j * 7.3 + 1.0, n));
+	float pers = 0.55 + 0.55 * pf_hash(vec2(j * 7.3 + 1.0, wm > 0.5 ? 0.0 : n));
 	float hv = (1.0 - pf_vary * pf_noise(vec2(j * 3.1 + 7.0, t * 1.4))) * (n > 1.0 && abs(rel - 0.5) > 0.2 ? pers : 1.0);
 	// 덩어리가 아주 좁으면(옆면에 한두 칸만 타는 곳) 작은 불: 가는 막대가 높이 솟지 않게
 	float thin = mix(pf_side, 1.0, clamp((W - 1.0) / (pf_tsize * 0.6), 0.0, 1.0));
@@ -137,12 +139,13 @@ float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 
 	uo = u;
 	if (u >= 1.0) return -1.0;
 	float sway = (pf_noise(vec2(j * 0.9 + 3.0, t * 0.8 - u * 1.2)) - 0.5) * 2.0 * pf_sway * h;
-	float hw = max(1.2, slot * 0.5 * pf_width * (n > 1.0 ? 2.2 : 1.4)) * (0.8 + 0.4 * pf_hash(vec2(j + 0.3, n)));
+	float hw = max(1.2, slot * 0.5 * pf_width * (n > 1.0 ? 2.2 : 1.4)) * (0.8 + 0.4 * pf_hash(vec2(j + 0.3, wm > 0.5 ? 0.0 : n)));
 	float w = hw * pow(1.0 - u, 1.4) * (1.0 + pf_bulge * sin(u * 3.14159));   // 아래는 넓게 붙고 위로 갈수록 빠르게 뾰족
 	float lean = -(rel * 2.0 - 1.0) * u * u * slot * pf_lean * (n > 1.0 ? 1.0 : 0.0);   // 바깥 혀는 가운데로 기울어 오른다
 	float dx = abs(q.x - xc - sway - lean) / max(w, 0.01);
 	return 1.0 - max(dx, u);
 }
+uniform float pf_world_n = 4.0;   // 혀가 이 개수 이상인 넓은 불은 혀 자리를 세상 격자에 고정
 vec4 pf_flame_top(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	vec2 cell = view_pos + uv * view_size;
 	vec2 q = (floor(cell * pf_dots) + 0.5) / pf_dots;          // 세밀한 점 격자(칸당 pf_dots)
@@ -175,18 +178,20 @@ vec4 pf_flame_top(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	vec2 qw = vec2(q.x + lick * pf_curl * min(h0, 12.0) * 0.3, q.y);
 	float heat = -1.0, u = 1.0;
 	float h1 = -1.0, u1 = 1.0, h2 = -1.0, u2 = 1.0;
+	float wm = step(pf_world_n, nf);   // 넓은 불은 혀 자리를 세상 격자에 고정
+	if (wm > 0.5) na = 0.0;
 	for (int c = 0; c < 2; c++) {
 		float nn = n + float(c);
 		if (c == 1 && na <= 0.0) break;
 		if (c == 0 && na >= 1.0) continue;
-		float sl = W / nn;
-		float i = clamp(floor((qw.x - L) / sl), 0.0, nn - 1.0);
+		float sl = wm > 0.5 ? pf_tsize : W / nn;
+		float i = wm > 0.5 ? floor(qw.x / sl) : clamp(floor((qw.x - L) / sl), 0.0, nn - 1.0);
 		float hm = -1.0, um = 1.0, ub;
 		// 이웃 혀는 둘씩(혀가 넓게 겹치고 휘어서 한 자리 건너까지 닿는다)
 		for (int o = -2; o <= 2; o++) {
 			float j = i + float(o);
-			if (j < 0.0 || j > nn - 1.0) continue;
-			float hb = pf_tongue(j, nn, L, W, qw, view_pos, view_size, t, ub);
+			if (wm < 0.5 && (j < 0.0 || j > nn - 1.0)) continue;
+			float hb = pf_tongue(j, nn, L, W, qw, view_pos, view_size, t, wm, ub);
 			if (hb > hm) { hm = hb; um = ub; }
 		}
 		if (c == 0) { h1 = hm; u1 = um; } else { h2 = hm; u2 = um; }

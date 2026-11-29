@@ -125,6 +125,44 @@ vec4 pl_mix_color(sampler2D etex, vec2 uv, vec2 px) {
 	}
 	return n > 0.0 ? vec4(sum / n, dil / n) : vec4(texture(etex, uv).rgb, 0.0);
 }
+// 산이 녹이는 곳의 큰 기포: 산 아래(최대 14칸)에 녹는 물체(액체·공기가 아닌 칸)가 있는 세로 줄마다
+// 굵은 기포가 물체 윗면에서 계속 생겨 커지며 떠오른다(수면이나 산 밖으로 나가면 안 그려짐 = 터짐).
+// 돌려주는 값: 0 없음, 1 테두리, 2 속, 3 반짝 점
+float pl_fizz(vec2 q, vec2 view_pos, vec2 view_size, vec2 px, float t) {
+	const float CW = 4.0;
+	float res = 0.0;
+	for (int c = -1; c <= 1; c++) {
+		float cx = floor(q.x / CW) + float(c);
+		float x0 = (cx + 0.5) * CW + (pf_hash(vec2(cx, 17.0)) - 0.5) * 1.5;
+		vec2 cuv = (vec2(floor(x0), floor(q.y)) + 0.5 - view_pos) / view_size;   // 그 기포 줄의 칸 한가운데에서 아래로 센다
+		float hc = -1.0;
+		for (int k = 0; k <= 14; k++) {
+			vec2 su = cuv + vec2(0.0, px.y * float(k));
+			int id = int(textureLod(pf_mat, su, 0.0).r * 255.0 + 0.5);
+			if (id == pf_air_id) break;
+			if (pl_index(su) < 0) { hc = float(k); break; }
+		}
+		if (hc < 0.0) continue;
+		float ytop = floor(q.y) + hc;                     // 녹는 물체 윗면
+		for (int b = 0; b < 3; b++) {
+			float hb = pf_hash(vec2(cx, float(b) * 7.1 + 3.0));
+			float rate = 0.28 + 0.12 * hb;
+			float ph = fract(t * rate + hb + float(b) / 3.0);
+			float r = 0.9 + 0.9 * ph + 0.4 * hb;            // 떠오르며 커짐(지름 2~4칸)
+			float by = ytop - r - ph * 13.0;
+			float bx = x0 + sin(t * 2.5 + cx * 1.7 + float(b) * 2.0) * 0.5 * ph;
+			vec2 d = q - vec2(bx, by);
+			float dist = length(d);
+			if (dist < r) {
+				float v = dist > r - 0.6 ? 1.0 : 2.0;
+				if (d.x < 0.0 && d.y < 0.0 && dist > r * 0.25 && dist < r * 0.6) v = 3.0;
+				res = max(res, v);
+			}
+		}
+	}
+	return res;
+}
+
 vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3 bg, sampler2D etex) {
 	vec2 cell = view_pos + uv * view_size;
 	float dots = 2.0;
@@ -162,21 +200,13 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	float x = floor(cell.x) + 0.5;
 	float wd = pl_wall_dist(uv, px);
 	if (st == 5) {
-		// 용암: 수면 쪽에 굳은 판(어두운 다각형 조각)이 떠 있고 판 사이 틈이 빛난다. 속은 밝은 주황에 어두운 덩이 무늬.
-		// 모두 수면에서의 깊이 기준 좌표라 용암과 같이 오르내린다
-		vec2 lp = vec2(x + t * 0.6, depth * 1.3);
-		vec3 vr = pl_voronoi(lp / 8.0);                       // x = 가장 가까운 점 거리, y = 경계까지 거리, z = 칸 번호 난수
+		// 용암: 밝은 주황 바탕에 크고 둥근 어두운 덩이가 천천히 움직임(수면에서의 깊이 기준이라 용암과 같이 오르내림).
+		// 검게 뜬 판은 그리지 않는다: 물이 닿아 생긴 '뜬 용암석'(엔진 물질)이 진짜로 떠다닌다
 		vec3 hot = vec3(1.0, 0.5, 0.1), deep = vec3(0.78, 0.2, 0.05), glow = vec3(1.0, 0.85, 0.35);
-		if (depth < 5.5 && vr.z < 0.8) {                      // 수면 쪽: 굳은 판(대부분), 판 사이 틈은 빛남
-			if (vr.y < 0.08) col = glow;
-			else col = vr.y < 0.18 ? vec3(0.45, 0.14, 0.08) : vec3(0.19, 0.1, 0.1);
-		} else {
-			// 속: 밝은 주황 바탕에 크고 둥근 어두운 덩이가 천천히 움직임
-			vec3 vi = pl_voronoi(vec2(x * 0.09 - t * 0.04, depth * 0.11 + t * 0.03));
-			col = mix(hot, deep, smoothstep(0.25, 0.6, vi.y));
-			col *= mix(1.0, 0.85, smoothstep(8.0, 34.0, depth));
-			if (depth < 6.5) col = mix(col, glow, 0.35);        // 판 바로 아래는 달아올라 밝음
-		}
+		vec3 vi = pl_voronoi(vec2(x * 0.09 - t * 0.04, depth * 0.11 + t * 0.03));
+		col = mix(hot, deep, smoothstep(0.25, 0.6, vi.y));
+		col *= mix(1.0, 0.85, smoothstep(8.0, 34.0, depth));
+		if (depth < 2.5) col = mix(col, glow, 0.45);             // 수면 쪽은 달아올라 밝음
 		if (wd < 1.5) col = mix(col, glow, 0.5);               // 벽에 닿은 쪽이 빛남
 		return vec4(col, 1.0);
 	}
@@ -185,8 +215,7 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	col = base * band;
 	vec3 plain = col;                                     // 무늬 없는 색(경계에서 이쪽으로 섞음)
 	float pur = smoothstep(0.55, 0.95, pl_purity(uv, px, li));
-	if (st == 1) {   // 산성: 무늬 없이 맑게 비침(뒤 바위가 흐리게 보임). 벽에 닿은 쪽과 수면만 빛남
-		if (wd < 1.5) col = mix(col, min(base * 1.7 + 0.1, vec3(1.0)), 0.7);
+	if (st == 1) {   // 산성: 무늬·테두리 없이 맑게 비침(뒤 바위가 흐리게 보임). 녹이는 곳은 엔진이 만든 기체 방울이 올라온다
 	} else if (st == 2) {   // 독: 연기처럼 휘는 밝은 소용돌이 줄이 천천히 흐른다
 		float sw = sin(x * 0.09 + 2.2 * sin(depth * 0.16 + t * 0.25) + t * 0.15);
 		float sw2 = sin(x * 0.05 - 1.6 * sin(depth * 0.11 - t * 0.2) + 2.0);
@@ -200,17 +229,22 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	}
 	col = mix(plain, col, pur);
 	// 기포(수포): 깊은 곳에서 떠올라 수면에서 터진다. 물은 작은 점, 산성은 꼬리 달린 작은 기포, 점액은 큰 둥근 방울
-	if ((st == 0 || st == 1 || st == 4) && pur > 0.5) {
+	if ((st == 0 || st == 4) && pur > 0.5) {
 		float rad = st == 4 ? 2.6 : 0.6;
 		float cw = st == 4 ? 22.0 : 9.0;
 		float sp = st == 4 ? 2.5 : (st == 1 ? 6.0 : 4.0);
-		float bb = pl_bubble(vec2(x, depth), t, cw, sp, rad, st == 4 ? 0.45 : 0.5, st == 1);
+		float bb = pl_bubble(vec2(x, depth), t, cw, sp, rad, st == 4 ? 0.45 : 0.5, false);
 		if (bb > 1.5) col = min(base * 2.0 + 0.15, vec3(1.0));       // 반짝 점
 		else if (bb > 0.5) col = st == 4 ? base * (band + 0.25) : min(base * 1.7 + 0.08, vec3(1.0));
-		else if (bb < -0.5) col = base * (band + 0.22);               // 꼬리(산성)
-	}
+			}
 	// 비침
 	col = mix(col, bg, min(0.85, (pl_clear[li] + pl_dil * 0.3) * clamp(1.0 - depth * 0.08, 0.3, 1.0)));
+	if (st == 1) {   // 산이 녹이는 곳: 굵은 기포가 계속 생겨 떠오름
+		float fz = pl_fizz(q, view_pos, view_size, px, time);
+		if (fz > 2.5) col = mix(min(base * 2.0 + 0.2, vec3(1.0)), vec3(1.0), 0.4);
+		else if (fz > 1.5) col = mix(col, min(base * 1.25 + 0.05, vec3(1.0)), 0.6);
+		else if (fz > 0.5) col = min(base * 1.9 + 0.12, vec3(1.0));
+	}
 	// 수면 선: 맨 위 칸의 윗점 줄. 물은 얇게 빛나고 짧은 반짝 토막, 산성은 강하게 빛남, 피는 윤기 한 줄
 	if (top && upper) {
 		col = mix(base * 1.5, vec3(1.0), 0.2);
