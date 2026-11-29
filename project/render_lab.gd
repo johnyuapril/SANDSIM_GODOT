@@ -13,7 +13,7 @@ const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발
 	"동굴", "11 횃불·화로·모닥불"]
 const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost"]
 # 이름, 비침(투명도: 물 가장 맑음 > 산성 > 점액 > 독 > 기름 > 피 > 용암 불투명), 그리는 방식(pl_style)
-const LIQUIDS := [["water", 0.5, 0], ["oil", 0.12, 6], ["acid", 0.38, 1], ["slime", 0.26, 4], ["blood", 0.05, 3], ["poison", 0.16, 2], ["lava", 0.0, 5]]
+const LIQUIDS := [["water", 0.5, 0], ["oil", 0.12, 6], ["acid", 0.46, 1], ["slime", 0.26, 4], ["blood", 0.05, 3], ["poison", 0.16, 2], ["lava", 0.0, 5]]
 const SLIDERS := [
 	["pf_len", "혀 높이(칸)", 2.0, 60.0, 28.0],
 	["pf_tsize", "혀 자리 폭(칸)", 1.0, 16.0, 8.0],

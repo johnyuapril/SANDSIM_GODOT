@@ -98,6 +98,17 @@ float pl_bubble(vec2 p, float t, float cw, float sp, float rad, float dens, bool
 	}
 	return 0.0;
 }
+// 둘레 5×5 액체 칸 중 같은 액체의 비율(1 = 순수). 액체마다 다른 무늬는 이 비율만큼만 그려서,
+// 다른 용액과 맞닿은 곳에서 무늬가 칸 경계로 뚝 잘리지 않고 서서히 옅어지게 한다
+float pl_purity(vec2 uv, vec2 px, int li) {
+	float same = 0.0, n = 0.0;
+	for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+		int o = pl_index(uv + vec2(float(dx) * px.x, float(dy) * px.y));
+		if (o < 0) continue;
+		n += 1.0; if (o == li) same += 1.0;
+	}
+	return n > 0.0 ? same / n : 1.0;
+}
 // 섞인 용액(피에 물 등)은 엔진에서 칸마다 피·물이 뒤섞인 점박이다. 둘레 5×5 액체 칸의 색을 평균해서
 // 점박이 대신 옅어지는 색 번짐으로 보이게 한다(희석). etex = 엔진이 칠한 색 그림
 // → rgb = 섞인 색, a = 묽은 정도(0 = 원액, 1 = 거의 물) — 비침을 늘리는 데 씀
@@ -172,9 +183,9 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	// 깊이 띠: 무늬 없이 수면에서 깊어질수록 한 단계씩 어두워지는 가로 띠(도트 그림처럼 계단 색)
 	float band = depth < 1.5 ? 1.12 : depth < 4.5 ? 1.0 : depth < 9.5 ? 0.88 : depth < 16.5 ? 0.77 : depth < 26.5 ? 0.67 : 0.58;
 	col = base * band;
-	if (st == 1) {   // 산성: 넓고 흐린 두 가지 톤, 벽에 닿은 쪽과 수면이 빛남
-		float bl = pf_noise(vec2(x * 0.07 + t * 0.05, depth * 0.09));
-		col = base * mix(band, band * 0.78, step(0.55, bl));
+	vec3 plain = col;                                     // 무늬 없는 색(경계에서 이쪽으로 섞음)
+	float pur = smoothstep(0.55, 0.95, pl_purity(uv, px, li));
+	if (st == 1) {   // 산성: 무늬 없이 맑게 비침(뒤 바위가 흐리게 보임). 벽에 닿은 쪽과 수면만 빛남
 		if (wd < 1.5) col = mix(col, min(base * 1.7 + 0.1, vec3(1.0)), 0.7);
 	} else if (st == 2) {   // 독: 연기처럼 휘는 밝은 소용돌이 줄이 천천히 흐른다
 		float sw = sin(x * 0.09 + 2.2 * sin(depth * 0.16 + t * 0.25) + t * 0.15);
@@ -184,13 +195,12 @@ vec4 pl_liquid(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time, vec3
 	} else if (st == 3 || st == 6) {   // 피·기름: 짙고 매끈함. 세로로 아주 옅은 결, 수면 아래 한 줄 윤기
 		col *= 0.94 + 0.08 * pf_noise(vec2(x * 0.35, depth * 0.04 + t * 0.05));
 		if (depth > 0.5 && depth < 1.5) col = mix(col, base * 1.5, 0.35);
-	} else if (st == 4) {   // 점액: 두꺼운 밝은 테두리, 큰 얼룩 톤
-		float bl = pf_noise(vec2(x * 0.06 - t * 0.04, depth * 0.07 + t * 0.03));
-		col = base * mix(band, band * 0.85, smoothstep(0.45, 0.6, bl));
+	} else if (st == 4) {   // 점액: 무늬 없이 두꺼운 밝은 테두리
 		if (wd < 1.5 || depth < 1.5) col = mix(col, min(base * 1.55, vec3(1.0)), 0.6);
 	}
+	col = mix(plain, col, pur);
 	// 기포(수포): 깊은 곳에서 떠올라 수면에서 터진다. 물은 작은 점, 산성은 꼬리 달린 작은 기포, 점액은 큰 둥근 방울
-	if (st == 0 || st == 1 || st == 4) {
+	if ((st == 0 || st == 1 || st == 4) && pur > 0.5) {
 		float rad = st == 4 ? 2.6 : 0.6;
 		float cw = st == 4 ? 22.0 : 9.0;
 		float sp = st == 4 ? 2.5 : (st == 1 ? 6.0 : 4.0);
