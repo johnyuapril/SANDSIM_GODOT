@@ -135,6 +135,7 @@ var on := true
 
 func _ready() -> void:
 	sim = SandWorld.new()
+	sim.reactions_path = "res://sandsim/data/reactions_lab.json"   # 실험장용 반응표(용암+물이 두껍게 굳음). 원본 비교 시험은 reactions.json을 그대로 씀
 	sim.grid_width = GW
 	sim.grid_height = GH
 	sim.res = 1
