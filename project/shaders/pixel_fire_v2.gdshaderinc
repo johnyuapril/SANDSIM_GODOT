@@ -80,7 +80,8 @@ bool pf_open_at(vec2 uv) {
 }
 // 아래로 한 칸씩 훑어 불 바탕(뿌리)을 찾는다: 뿌리 칸 윗면까지 높이(점 단위로 이어짐), 바탕 세기(뿌리와 그 아래 두 칸 중 큰 값),
 // run = 뿌리 줄의 불 덩어리 (폭, 왼쪽 끝에서 거리) — 엔진이 계산해 준 값
-float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, out float b, out vec2 run) {
+// wmin: 이보다 좁은 덩어리는 건너뛰고 더 아래를 찾는다(혀가 자기 덩어리 위에 선 다른 물체, 예: 바닥 불 위 나무 기둥을 뿌리로 잡지 않게)
+float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, float wmin, out float b, out vec2 run) {
 	b = 0.0; run = vec2(0.0);
 	float cy = floor(q.y);
 	for (int k = 0; k <= 40; k++) {
@@ -91,6 +92,7 @@ float pf_root(vec2 q, vec2 view_pos, vec2 view_size, float maxh, out float b, ou
 		// 뿌리는 지금 그 자리에 실제로 있는 연료 칸 위에만(엔진이 덩어리로 잡은 곳). 떨어져 나간 가지가 남긴
 		// 불 바탕 위에 빈 공중 불덩이가 몇 프레임 떠 있다 사라지며 번쩍이지 않게
 		if (f.r > pf_min && f.b > 0.0 && (!pf_open_at(c) || !pf_open_at(c + vec2(0.0, 1.0 / view_size.y)))) {   // 맨 윗칸이 막 타서 비어도 바로 아래 연료가 있으면 뿌리
+			if (f.b * 255.0 + 0.5 < wmin) continue;
 			vec2 d = vec2(0.0, 1.0 / view_size.y);
 			float v = max(f.r, max(textureLod(pf_field, c + d, 0.0).r, textureLod(pf_field, c + d * 2.0, 0.0).r));
 			b = (v - pf_min) / (1.0 - pf_min);
@@ -111,8 +113,10 @@ float pf_tongue(float j, float n, float L, float W, vec2 q, vec2 view_pos, vec2 
 	float xa = floor(xc - 0.5) + 0.5;
 	float wa = 1.0 - (xc - xa);
 	float ba, bb2; vec2 run;
-	float ha = pf_root(vec2(xa, q.y), view_pos, view_size, pf_len + 1.0, ba, run);
-	float hb = pf_root(vec2(xa + 1.0, q.y), view_pos, view_size, pf_len + 1.0, bb2, run);
+	// 혀 뿌리는 이 혀가 속한 덩어리(폭 W)에서만: 그 위에 선 좁은 물체(기둥)에 뿌리를 두면 기둥 전체를 덮는 큰 불이 한 프레임 솟는다
+	float wmin = W * 0.5 - 2.0;
+	float ha = pf_root(vec2(xa, q.y), view_pos, view_size, pf_len + 1.0, wmin, ba, run);
+	float hb = pf_root(vec2(xa + 1.0, q.y), view_pos, view_size, pf_len + 1.0, wmin, bb2, run);
 	if (ha < 0.0 && hb < 0.0) return -1.0;
 	float h, b, cover;
 	if (ha >= 0.0 && hb >= 0.0) { h = mix(hb, ha, wa); b = mix(bb2, ba, wa); cover = 1.0; }
@@ -146,13 +150,13 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	float t = floor(time * pf_fps) / pf_fps * pf_rise;
 	// 이 점 아래의 불 덩어리: 폭에 따라 혀 개수와 크기가 정해진다
 	float b0; vec2 run0;
-	float h0 = pf_root(q, view_pos, view_size, pf_len + 1.0, b0, run0);
+	float h0 = pf_root(q, view_pos, view_size, pf_len + 1.0, 0.0, b0, run0);
 	float ox = 0.0;
 	// 바로 아래에 뿌리가 없으면(덩어리 바깥) 옆 칸들에서 찾는다: 덩어리 끝에서 세로로 잘리지 않고
 	// 바깥 혀의 둥근 옆면이 그대로 보이게
 	for (int k = 1; k <= 8 && h0 < 0.0; k++) {
 		ox = float((k + 1) / 2) * (k % 2 == 1 ? 1.0 : -1.0);
-		h0 = pf_root(q + vec2(ox, 0.0), view_pos, view_size, pf_len + 1.0, b0, run0);
+		h0 = pf_root(q + vec2(ox, 0.0), view_pos, view_size, pf_len + 1.0, 0.0, b0, run0);
 	}
 	if (h0 < 0.0) return vec4(0.0);
 	float W = max(run0.x, 1.0);

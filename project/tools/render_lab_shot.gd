@@ -21,6 +21,9 @@ func _init() -> void:
 		if a == "seq=1": AT = range(200, 260)
 		if a == "seq=2": AT = range(60, 360)
 		if a.begins_with("at="): AT = [int(a.substr(3))]
+		if a.begins_with("rng="):
+			var r: PackedStringArray = a.substr(4).split("-")
+			AT = range(int(r[0]), int(r[1]) + 1)
 	lab = load("res://render_lab.tscn").instantiate()
 	root.add_child(lab)
 	physics_frame.connect(_tick)
@@ -41,6 +44,10 @@ func _tick() -> void:
 		var idx: int = AT.find(f)
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().get_region(Rect2i(10, 10, 1280, 720)).save_png("%s/s%d_%d.png" % [out, sc, idx])
+		if OS.get_cmdline_user_args().has("tex=1"):
+			lab.sim.get_material_texture().get_image().save_png("%s/m%d_%d.png" % [out, sc, idx])
+			lab.sim.get_fire_field_texture().get_image().save_png("%s/ff%d_%d.png" % [out, sc, idx])
+			lab.sim.get_gas_field_texture().get_image().save_png("%s/gf%d_%d.png" % [out, sc, idx])
 	if f >= AT[-1] + 2:
 		sc += 1; f = 0
 		if sc > last: quit()
