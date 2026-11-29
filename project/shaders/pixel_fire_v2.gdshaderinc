@@ -166,3 +166,36 @@ vec4 pf_flame(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
 	}
 	return vec4(0.0);
 }
+// 불 아래 끝: 불꽃을 연료(나무 등) 윗면 속으로 들쭉날쭉하게 끌어내린다. 그 아래 한 칸은 달아오른 숯빛.
+// 막힌 칸(빈 곳·불·타는 칸이 아닌 곳)에서 부른다 → vec4 (a = 1이면 그 색으로 덮음). 칸 경계에서 불이 잘려 떠 보이지 않게
+uniform int pf_air_id = 0;
+uniform float pf_dig : hint_range(0.0, 4.0) = 1.8;       // 불이 연료 속으로 파고드는 깊이(칸)
+bool pf_open_at(vec2 uv) {
+	vec4 m = textureLod(pf_mat, uv, 0.0);
+	int id = int(m.r * 255.0 + 0.5);
+	return id == pf_air_id || id == pf_fire_id || m.g > 0.0;
+}
+vec4 pf_flame_into(vec2 uv, vec2 px, vec2 view_pos, vec2 view_size, float time) {
+	if (pf_dig <= 0.0) return vec4(0.0);
+	vec2 cell = view_pos + uv * view_size;
+	vec2 q = (floor(cell * pf_dots) + 0.5) / pf_dots;
+	vec2 quv = (q - view_pos) / view_size;
+	if (textureLod(pf_field, quv, 0.0).g <= pf_min * 0.8) return vec4(0.0);   // 둘레에 불이 없으면 바로 끝
+	// 위로 몇 칸 올라가야 빈 곳인가 = 연료 윗면에서의 깊이(칸)
+	float dep = -1.0;
+	for (int k = 1; k <= 4; k++) {
+		vec2 c = (vec2(floor(q.x) + 0.5, floor(q.y) - float(k) + 0.5) - view_pos) / view_size;
+		if (pf_open_at(c)) { dep = fract(q.y) + float(k - 1); break; }
+	}
+	if (dep < 0.0) return vec4(0.0);
+	float t = floor(time * pf_fps) / pf_fps * pf_rise;
+	float bite = pf_dig * (0.15 + 0.85 * (pf_noise(vec2(q.x * 0.9 + 17.0, t * 1.7)) * 0.7 + pf_noise(vec2(q.x * 2.2, t * 3.0)) * 0.3));
+	if (dep > bite + 1.2) return vec4(0.0);
+	// 바로 위 빈 곳에 불꽃이 있는 자리만(혀 사이 틈에서는 파고들지 않음)
+	vec4 f = pf_flame(uv - vec2(0.0, (dep + 0.3) * px.y), px, view_pos, view_size, time);
+	if (f.a < 0.5) return vec4(0.0);
+	if (dep < bite) return vec4(f.rgb, 1.0);
+	vec2 cq = floor(q * pf_dots);
+	float en = pf_noise(cq * vec2(0.4, 1.0) + vec2(0.0, t * 0.8));
+	return vec4(en > 0.62 ? pf_c2 : (en > 0.4 ? pf_c1 : pf_ember), 1.0);
+}

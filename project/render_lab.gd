@@ -24,6 +24,7 @@ const SLIDERS := [
 	["pf_lean", "바깥 혀 기울기", 0.0, 1.5, 0.6],
 	["pf_cool", "위로 붉어짐", 0.0, 1.5, 0.5],
 	["pf_bulge", "아래 볼록함", 0.0, 1.0, 0.0],
+	["pf_dig", "연료 속으로 파고듦(칸)", 0.0, 4.0, 1.8],
 	["pf_bed", "몸통 높이", 0.0, 12.0, 4.0],
 	["pf_min", "작은 불 무시", 0.0, 0.8, 0.4],
 	["pf_shape", "작은 불 높이 곡선", 0.0, 2.0, 0.3],
@@ -103,7 +104,8 @@ void fragment() {
 		base *= amb + glow_col * glow_max * (1.0 - exp(-L * glow));   // 멀리까지 퍼지되 불 바로 옆이 하얗게 타지 않게
 		// 불꽃은 빈 곳·기체·타는 칸 위에만(타지 않는 벽·나무는 가리지 않음)
 		bool open = air > 0.5 || gas > 0.5 || fire > 0.5;
-		COLOR = vec4(open ? mix(base, f.rgb, f.a) : base, 1.0);
+		vec4 fi = open ? vec4(0.0) : pf_flame_into(UV, TEXTURE_PIXEL_SIZE, view_pos, view_size, TIME);   // 불 아래 끝이 연료 속으로
+		COLOR = vec4(open ? mix(base, f.rgb, f.a) : mix(base, fi.rgb, fi.a), 1.0);
 		if (sil > 0.5) COLOR = vec4(open && f.a > 0.5 ? vec3(0.0) : vec3(0.82), 1.0);
 		if (sil > 1.5) {   // 디버그: 불 바탕 덩어리 폭(빨강)·왼쪽 끝 거리(초록)·바탕(파랑)
 			vec4 ff = textureLod(pf_field, UV, 0.0);
@@ -145,6 +147,7 @@ func _ready() -> void:
 	sim.material = mat
 	sim.material_texture_on = true
 	P("pf_fire_id", sim.material_id("fire"))
+	P("pf_air_id", sim.material_id("air"))
 	sim.fire_field_id = sim.material_id("fire")
 	sim.fire_field_min = 0.4
 	var ids := PackedInt32Array(); var cols := PackedVector3Array(); var clr := PackedFloat32Array()
