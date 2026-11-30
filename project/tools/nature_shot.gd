@@ -24,15 +24,25 @@ func _snap(name: String) -> void:
 func _process(_d: float) -> bool:
 	frame += 1
 	var rand := int(args.get("rand", "0"))
+	if args.has("solo"):
+		if frame == 3:
+			lab.items = [lab._item("ground", {"seed": 4, "amp": 3, "base": 0.8}),
+				lab._item("tree", {"x": 60, "seed": 21}), lab._item("tree", {"x": 150, "seed": 5, "height": 60, "trunk": 6}),
+				lab._item("tree", {"x": 235, "kind": 1, "height": 50, "trunk": 3, "leaf": 6, "seed": 9}),
+				lab._item("tree", {"x": 295, "kind": 3, "height": 18, "trunk": 2, "leaf": 5, "seed": 3}),
+				lab._item("rock", {"x": 110, "w": 22, "h": 16, "seed": 8})]
+			lab.rebuild()
+		if frame == 6: _snap("solo"); return true
+		return false
 	if args.has("grow"):
 		if frame == 3:
 			lab.click_mode = 1
 			lab.items = [lab._item("ground", {"seed": 4, "amp": 6})]; lab.rebuild()
 			for x in [70, 160, 250]:
 				var p: Dictionary = lab.ng.defaults("tree"); p["x"] = x; p["y"] = lab.ng.surface_y(x); p["seed"] = x; p["grow"] = 0.0; p["kind"] = [0, 1, 0][[70, 160, 250].find(x)]
-				lab.growing.append({"p": p, "t": 0.0, "dur": 150.0})
-		if frame in [20, 50, 80, 110, 160]: _snap("grow_%03d" % frame)
-		return frame > 165
+				lab.growing.append({"p": p, "t": 0.0, "dur": 600.0})
+		if frame in [8, 30, 60, 110, 170, 260, 380, 610] or (args.has("gif") and frame % 8 == 0): _snap("grow_%03d" % frame)
+		return frame > 612
 	if rand > 0:
 		if frame % 6 == 1:
 			seed(1000 + stage)

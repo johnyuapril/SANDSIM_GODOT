@@ -1,7 +1,16 @@
 [
-  {"id":"grass","name":"풀","kind":"static","dens":5,"color":[78,142,56],"dur":1,"loose":"dirt","tags":["corrode"],"burn":{"ignite":0.45,"hp":[8,16],"to":"dirtwall","smoke":0.05}},
-  {"id":"leaf","name":"잎","kind":"static","dens":2,"color":[54,120,50],"dur":1,"loose":"air","tags":["corrode"],"burn":{"ignite":0.7,"hp":[18,36],"to":"air","smoke":0.2}},
-  {"id":"moss","name":"이끼","kind":"static","dens":4,"color":[88,128,62],"dur":1,"loose":"air","tags":["corrode"],"burn":{"ignite":0.3,"hp":[20,40],"to":"air","smoke":0.1}},
-  {"id":"sandstone","name":"사암","kind":"static","dens":9,"color":[168,134,92],"dur":5,"loose":"sand","tags":["corrode_slow"]},
-  {"id":"darkrock","name":"짙은 바위","kind":"static","dens":11,"color":[66,66,78],"dur":8,"loose":"gravel","tags":["corrode_slow"]}
+  {"id": "grass_lt", "name": "풀(밝음)", "kind": "static", "dens": 5, "dur": 1, "loose": "dirt", "tags": ["corrode"], "burn": {"ignite": 0.45, "hp": [8, 16], "to": "dirtwall", "smoke": 0.05}, "color": [150, 178, 70]},
+  {"id": "grass", "name": "풀", "kind": "static", "dens": 5, "dur": 1, "loose": "dirt", "tags": ["corrode"], "burn": {"ignite": 0.45, "hp": [8, 16], "to": "dirtwall", "smoke": 0.05}, "color": [104, 146, 56]},
+  {"id": "grass_dk", "name": "풀(어두움)", "kind": "static", "dens": 5, "dur": 1, "loose": "dirt", "tags": ["corrode"], "burn": {"ignite": 0.45, "hp": [8, 16], "to": "dirtwall", "smoke": 0.05}, "color": [72, 112, 48]},
+  {"id": "leaf_hi", "name": "잎(빛)", "kind": "static", "dens": 2, "dur": 1, "loose": "air", "tags": ["corrode"], "burn": {"ignite": 0.7, "hp": [18, 36], "to": "air", "smoke": 0.2}, "color": [178, 201, 94]},
+  {"id": "leaf_lt", "name": "잎(밝음)", "kind": "static", "dens": 2, "dur": 1, "loose": "air", "tags": ["corrode"], "burn": {"ignite": 0.7, "hp": [18, 36], "to": "air", "smoke": 0.2}, "color": [128, 162, 74]},
+  {"id": "leaf", "name": "잎", "kind": "static", "dens": 2, "dur": 1, "loose": "air", "tags": ["corrode"], "burn": {"ignite": 0.7, "hp": [18, 36], "to": "air", "smoke": 0.2}, "color": [90, 130, 64]},
+  {"id": "leaf_dk", "name": "잎(어두움)", "kind": "static", "dens": 2, "dur": 1, "loose": "air", "tags": ["corrode"], "burn": {"ignite": 0.7, "hp": [18, 36], "to": "air", "smoke": 0.2}, "color": [64, 98, 58]},
+  {"id": "leaf_sh", "name": "잎(그늘)", "kind": "static", "dens": 2, "dur": 1, "loose": "air", "tags": ["corrode"], "burn": {"ignite": 0.7, "hp": [18, 36], "to": "air", "smoke": 0.2}, "color": [44, 70, 52]},
+  {"id": "bark_lt", "name": "나무껍질(밝음)", "kind": "static", "dens": 6, "span": 28, "dur": 3, "loose": "air", "tags": ["corrode"], "burn": {"ignite": 0.6, "hp": [60, 110], "to": "air", "smoke": 0.35}, "color": [150, 108, 64]},
+  {"id": "bark_dk", "name": "나무껍질(어두움)", "kind": "static", "dens": 6, "span": 28, "dur": 3, "loose": "air", "tags": ["corrode"], "burn": {"ignite": 0.6, "hp": [60, 110], "to": "air", "smoke": 0.35}, "color": [80, 54, 34]},
+  {"id": "moss", "name": "이끼", "kind": "static", "dens": 4, "color": [88, 128, 62], "dur": 1, "loose": "air", "tags": ["corrode"], "burn": {"ignite": 0.3, "hp": [20, 40], "to": "air", "smoke": 0.1}},
+  {"id": "sandstone", "name": "사암", "kind": "static", "dens": 9, "color": [168, 134, 92], "dur": 5, "loose": "sand", "tags": ["corrode_slow"]},
+  {"id": "darkrock", "name": "짙은 바위", "kind": "static", "dens": 11, "color": [66, 66, 78], "dur": 8, "loose": "gravel", "tags": ["corrode_slow"]},
+  {"id": "rock_lt", "name": "바위(밝음)", "kind": "static", "dens": 10, "color": [124, 128, 140], "dur": 7, "loose": "gravel", "tags": ["corrode_slow"]}
 ]

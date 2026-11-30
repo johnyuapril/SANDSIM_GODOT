@@ -91,6 +91,7 @@ xvfb-run -a -s "-screen 0 1700x900x24" <godot 4.5.1 linux> --path . --rendering-
 
 ## 7. 변경 기록 (최신이 위, 한 줄씩)
 
+- 2026-11-30 (xntvoo) 자연물 그림 다듬기: 잎·줄기·풀·바위에 밝기 단계 물질(leaf_hi/lt/leaf/dk/sh, bark_lt/dk, grass_lt/dk, rock_lt — `naturegen/nature_materials.json`). 나무는 잎 한 장(작은 잎 모양) 단위로 가지를 따라 돋고, 뭉치 구·수관 전체의 빛(왼쪽 위)과 주름 그늘로 5단계 색. 자라기: 새싹(떡잎) → 줄기 → 가지가 차례로 돋고 굵어짐 → 잎이 한 장씩, 막 돋은 잎은 연두. 생성 칸은 무작위 얼룩 없이 shade 128. 4개 bin 재빌드.
 - 2026-11-30 (브랜치 `claude/project-thread-xntvoo`, 반동 브랜치 위에) 자연물 생성기 추가: C++ `src/core/naturegen.cpp` + Godot 클래스 `NatureGen`(`src/gdext/nature_gen.cpp`, register_types에 등록). 바닥·절벽·바위·나무(활엽·침엽·죽은·덤불, grow로 자라기)·물(웅덩이 자동 채움). 새 물질 5개는 `project/naturegen/nature_materials.json`에 두고 `nature_mats.gd`가 user://에 합친 표를 만든다(materials_lab.json은 안 고침). 실험장 `project/nature_lab.tscn`(사용자 PC `D:\Game-Dev\nature_lab`), 시험 `tools/nature_test.gd`, 찍기 `tools/nature_shot.gd`. 4개 bin 재빌드.
 - 2026-11-30 탄이 벽 픽셀에 끼어 위아래로 떨다 사라지던 문제 고침(weapons.cpp): 몸 전체로 겹침·면 방향 계산(`projOverlap`), 겹쳐 있으면 밖으로 밀어냄, 멀어지는 중일 때 벽 쪽으로 밀던 부호 실수 수정, 벽 쪽 속도 0.35 이하는 튕김으로 안 셈(굴러가거나 놓임), 멈춘 탄이 바로 풀리던 것 수정. `tools/bounce_stuck_test.gd`: 탱탱볼 24개 떨림 46 → 0, 사라짐 3 → 0. 4개 bin 재빌드, 비교 시험 14개 같음.
 - 2026-11-30 실험장 오른쪽 창을 탭(물질 / 반동)으로 나눔. 반동 탭: 벽 템플릿 배치, 무기별 반동 값 슬라이더, 클릭 쏘기·자동 쏘기·궤적, 벽 물질 e/f, 실험장 전용 파일로 저장. 엔진: 반동 코드를 `bounce.cpp`로 분리, `set_weapons_json`·`set_bounce_json`·`get_projectiles`·`clear_projectiles`·`collapse_enabled` 추가. 4개 bin 재빌드, 비교 시험 14개 같음.

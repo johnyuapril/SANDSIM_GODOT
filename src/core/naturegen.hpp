@@ -31,6 +31,7 @@ struct Canvas {
 	virtual ~Canvas() {}
 	virtual int get(int x, int y) const = 0;   // 밖이면 -1
 	virtual void put(int x, int y, int m) = 0;
+	virtual void shade(int, int, int) {}      // 칸 밝기(0~255, 128 = 그대로). 그림 칸은 무작위 얼룩 없이 깔끔하게
 };
 
 struct Rect { int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1; void add(int x, int y) { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; } bool empty() const { return x1 < x0; } };
@@ -38,6 +39,11 @@ struct Rect { int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1; void add(int x, 
 // 쓰는 물질 번호(물질 표에 없으면 비슷한 것으로 대신)
 struct Mats {
 	int air = 0, rock = -1, dirtwall = -1, dirt = -1, grass = -1, leaf = -1, moss = -1, sandstone = -1, darkrock = -1, gravel = -1, sand = -1, wood = -1, lavarock = -1;
+	int leafT[5] = {-1, -1, -1, -1, -1};   // 잎 밝기 단계: 가장 밝음 … 그늘 (없으면 leaf)
+	int barkT[3] = {-1, -1, -1};           // 줄기: 밝은 쪽, 가운데(wood), 그늘
+	int grassT[3] = {-1, -1, -1};          // 풀: 밝음, 가운데, 어두움
+	int rockLt = -1;
+	std::vector<unsigned char> leafy, woody;   // 잎 단계·줄기 단계 물질인지
 	std::vector<int> liquids;              // 물 고르기 순서: 물 기름 산 용암 점액 독
 	std::vector<unsigned char> ground;     // 땅으로 치는 물질(고정·가루, 나무·잎 제외)
 	std::vector<unsigned char> soft;       // 뿌리가 뚫고 들어갈 수 있는 물질(흙·풀·모래)

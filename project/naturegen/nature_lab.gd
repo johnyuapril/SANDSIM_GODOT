@@ -132,7 +132,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 				var p: Dictionary = ng.defaults("tree")
 				if sel < items.size() and items[sel]["kind"] == "tree": p = (items[sel]["p"] as Dictionary).duplicate()
 				p["x"] = c.x; p["y"] = ng.surface_y(c.x); p["seed"] = randi() % 99999; p["grow"] = 0.0   # 밑동 높이를 고정(뿌리가 땅을 바꿔도 같은 자리에서 자람)
-				growing.append({"p": p, "t": 0.0, "dur": 150.0})
+				growing.append({"p": p, "t": 0.0, "dur": 600.0})   # 10초 동안 자람
 			2:
 				var p2: Dictionary = ng.defaults("rock")
 				if sel < items.size() and items[sel]["kind"] == "rock": p2 = (items[sel]["p"] as Dictionary).duplicate()
