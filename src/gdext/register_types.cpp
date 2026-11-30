@@ -1,4 +1,5 @@
 #include "sand_world.h"
+#include "nature_gen.h"
 #include <gdextension_interface.h>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/defs.hpp>
@@ -9,6 +10,7 @@ using namespace godot;
 static void initialize_sandsim(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
 	GDREGISTER_CLASS(SandWorld);
+	GDREGISTER_CLASS(NatureGen);
 }
 static void uninitialize_sandsim(ModuleInitializationLevel p_level) { (void)p_level; }
 

@@ -82,6 +82,28 @@ sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
 
 아직 안 한 것: 강체(통·바위)와 지형 사이 튕김은 Godot 물리의 몸체 재질값만 쓰고, 벽 재질별로는 아직 다르지 않습니다. 알갱이가 강체에 맞을 때 강체를 미는 것도 아직 없습니다.
 
+## 자연물 생성기 (NatureGen)
+
+원본에 없는 기능입니다. 바닥·절벽·바위·나무·물을 칸 세상에 **게임 중 실시간으로** 그립니다(C++ `src/core/naturegen.cpp`, Godot 클래스 `NatureGen`).
+
+```gdscript
+sim.materials_path = preload("res://naturegen/nature_mats.gd").merged_path("res://sandsim/data/materials_lab.json")  # 풀·잎·이끼·사암·짙은 바위를 덧붙인 표
+var ng := NatureGen.new()
+ng.attach(sim)                                   # sim.setup() 뒤에
+ng.generate("ground", {"seed": 3, "caves": 0.3})  # 그린 범위(Rect2i)를 돌려줌
+ng.generate("tree", {"x": 120, "kind": 1, "height": 40})
+ng.generate("water", {"fill": 0.8})               # 오목한 곳을 찾아 채움
+print(ng.last_ms())                               # 방금 걸린 시간
+```
+
+- 값 목록: `ng.params_info("tree")`(이름·범위·기본값), `ng.defaults(kind)`. 빠진 값은 기본값. 같은 값·같은 씨앗이면 같은 모양.
+- **바닥 이어 붙이기**: 잡음이 세상 가로 좌표(`ox` + 열) 기준이라 `x0`~`x1` 열 범위로 나눠 여러 프레임에 그려도 한 번에 그린 것과 같습니다.
+- **나무 자라기**: `grow`를 0→1로 올려 가며 같은 값으로 부르면 줄기→가지→잎 순서로 자랍니다(칸을 더하기만 함). 이때 `y`(밑동 높이)는 처음 `surface_y(x)` 값으로 고정합니다.
+- **바위**: `y`를 주면 공중에 만들어지고, 받침이 없으면 무너짐(강체)으로 떨어집니다.
+- 걸린 시간(320×180, 릴리스): 바닥 전체 약 0.5ms, 나무·바위 하나 약 0.3ms.
+- 물질 표에 풀·잎 등이 없으면 비슷한 물질(흙벽·바위)로 대신 그리고 잎은 건너뜁니다.
+- 실험장: `project/nature_lab.tscn` (F6). 시험: `godot --headless --path project -s res://tools/nature_test.gd`
+
 ## 무기 (쏘기 도구)
 
 원본에 없는 기능입니다. 표: `project/sandsim/data/weapons.json` (12종). 숫자만 고쳐도 바로 바뀝니다.

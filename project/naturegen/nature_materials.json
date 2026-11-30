@@ -1,0 +1,7 @@
+[
+  {"id":"grass","name":"풀","kind":"static","dens":5,"color":[78,142,56],"dur":1,"loose":"dirt","tags":["corrode"],"burn":{"ignite":0.45,"hp":[8,16],"to":"dirtwall","smoke":0.05}},
+  {"id":"leaf","name":"잎","kind":"static","dens":2,"color":[54,120,50],"dur":1,"loose":"air","tags":["corrode"],"burn":{"ignite":0.7,"hp":[18,36],"to":"air","smoke":0.2}},
+  {"id":"moss","name":"이끼","kind":"static","dens":4,"color":[88,128,62],"dur":1,"loose":"air","tags":["corrode"],"burn":{"ignite":0.3,"hp":[20,40],"to":"air","smoke":0.1}},
+  {"id":"sandstone","name":"사암","kind":"static","dens":9,"color":[168,134,92],"dur":5,"loose":"sand","tags":["corrode_slow"]},
+  {"id":"darkrock","name":"짙은 바위","kind":"static","dens":11,"color":[66,66,78],"dur":8,"loose":"gravel","tags":["corrode_slow"]}
+]
