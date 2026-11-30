@@ -151,10 +151,15 @@ var scene_no := 1
 var paused := false
 var help: Label
 var on := true
+const BounceLab := preload("res://bounce_lab.gd")
+var blab: Node2D                 # 반동 탭
+var tabs: TabContainer
 
 func _ready() -> void:
 	sim = SandWorld.new()
 	sim.materials_path = "res://sandsim/data/materials_lab.json"   # 실험장용 물질표(뜬 용암석 추가)
+	if FileAccess.file_exists("res://sandsim/data/weapons_lab.json"): sim.weapons_path = "res://sandsim/data/weapons_lab.json"   # 반동 탭에서 저장한 값
+	if FileAccess.file_exists("res://sandsim/data/bounce_lab.json"): sim.bounce_path = "res://sandsim/data/bounce_lab.json"
 	sim.reactions_path = "res://sandsim/data/reactions_lab.json"   # 실험장용 반응표(용암+물이 두껍게 굳음). 원본 비교 시험은 reactions.json을 그대로 씀
 	sim.grid_width = GW
 	sim.grid_height = GH
@@ -202,6 +207,10 @@ func _ready() -> void:
 	P("gas_ids", gids)
 	P("pl_gas_n", GASES.size())
 	P("pl_gas_ids", gids)
+	blab = BounceLab.new()
+	add_child(blab)
+	blab.setup(self, sim, GW, GH, SC)
+	blab.visible = false
 	_build_ui()
 	load_scene(1)
 
@@ -220,20 +229,18 @@ func _help() -> void:
 
 func _build_ui() -> void:
 	var ui := CanvasLayer.new(); add_child(ui)
-	# 오른쪽 설정창: 슬라이더가 많아 창 높이를 넘으므로 마우스 휠로 내려 보는 스크롤 창에 넣는다
-	var scroll := ScrollContainer.new()
-	scroll.position = Vector2(GW * SC + 30, 10)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# 오른쪽 설정창: 큰 갈래(물질 / 반동)를 탭으로 나누고, 탭마다 마우스 휠로 내려 보는 스크롤 창
+	tabs = TabContainer.new()
+	tabs.position = Vector2(GW * SC + 30, 10)
 	var fit := func() -> void:
 		var vs := get_viewport().get_visible_rect().size
-		scroll.size = Vector2(max(330.0, vs.x - scroll.position.x - 10.0), max(100.0, vs.y - 20.0))
+		tabs.size = Vector2(max(340.0, vs.x - tabs.position.x - 10.0), max(100.0, vs.y - 20.0))
 	fit.call()
 	get_viewport().size_changed.connect(fit)
-	ui.add_child(scroll)
-	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(310, 0)
-	box.add_theme_constant_override("separation", 4)
-	scroll.add_child(box)
+	ui.add_child(tabs)
+	var box := _tab_box("물질")
+	blab.build_ui(_tab_box("반동"))
+	tabs.tab_changed.connect(_on_tab)
 	var row: HBoxContainer
 	for name in SCENES:
 		if not name[0].is_valid_int():
@@ -261,6 +268,25 @@ func _build_ui() -> void:
 	help = Label.new()
 	_help()
 	box.add_child(help)
+
+func _tab_box(title: String) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = title
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(scroll)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(310, 0)
+	box.add_theme_constant_override("separation", 4)
+	scroll.add_child(box)
+	return box
+
+func _on_tab(t: int) -> void:
+	var bounce := t == 1
+	if bounce: keepers = []
+	blab.activate(bounce)
+	if not bounce: load_scene(scene_no)
+	P("amb", 0.75 if bounce else 0.55)   # 반동 탭은 불빛 없이도 잘 보이게
+	P("backdrop", 0.45 if bounce else 1.0)   # 뒤 바위벽 무늬를 옅게: 벽과 탄이 잘 보이게
 
 func _set_on(v: bool) -> void:
 	on = v
@@ -400,12 +426,21 @@ func _physics_process(_dt: float) -> void:
 	P("pf_mat", mt)
 	P("pf_field", sim.get_fire_field_texture())
 	P("ps_field", sim.get_gas_field_texture())
+	if blab.active:
+		blab.physics()
+		return
 	var c := _cell_at_mouse()
 	var inside := c.x >= 0 and c.y >= 0 and c.x < GW and c.y < GH
 	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): sim.ignite(c.x, c.y, 3)
 	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): sim.paint(c.x, c.y, 3, M("water"))
 
 func _unhandled_input(ev: InputEvent) -> void:
+	if blab.active:
+		var p := (get_global_mouse_position() - sim.position) / SC
+		if blab.handle_input(ev, Vector2(floor(p.x), floor(p.y))): return
+		if ev is InputEventKey and ev.pressed and ev.keycode == KEY_SPACE: paused = not paused; sim.running = not paused
+		if ev is InputEventKey and ev.pressed and ev.keycode == KEY_G: _set_on(not on)
+		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		match ev.keycode:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9: load_scene(ev.keycode - KEY_0)

@@ -21,6 +21,7 @@
   - `project/` 엔진 실험 프로젝트. **렌더 실험장** = `project/render_lab.tscn` / `render_lab.gd`
   - `project/shaders/` 공용 도트 렌더 셰이더: `pixel_fire_v2`(불, 현재 사용), `pixel_fire`(옛 불, V로 비교),
     `pixel_light`(불빛), `pixel_liquid`(액체), `pixel_smoke`(연기)
+  - **반동 실험장** = 같은 render_lab의 "반동" 탭(`project/bounce_lab.gd`). 반동 엔진 코드는 `src/core/bounce.cpp`(알갱이)·`weapons.cpp`(탄)
   - `project/sandsim/data/materials_lab.json` 물질 표 (실험장용, `materials.json`은 원본 비교 시험용이라 그대로 둔다)
   - `games/cave_riot/` 게임 **동굴 난장** (PC 횡스크롤 액션). 자체 `bin/`, `data/materials.json`을 가진다.
 
@@ -90,6 +91,7 @@ xvfb-run -a -s "-screen 0 1700x900x24" <godot 4.5.1 linux> --path . --rendering-
 
 ## 7. 변경 기록 (최신이 위, 한 줄씩)
 
+- 2026-11-30 실험장 오른쪽 창을 탭(물질 / 반동)으로 나눔. 반동 탭: 벽 템플릿 배치, 무기별 반동 값 슬라이더, 클릭 쏘기·자동 쏘기·궤적, 벽 물질 e/f, 실험장 전용 파일로 저장. 엔진: 반동 코드를 `bounce.cpp`로 분리, `set_weapons_json`·`set_bounce_json`·`get_projectiles`·`clear_projectiles`·`collapse_enabled` 추가. 4개 bin 재빌드, 비교 시험 14개 같음.
 - 2026-11-29 기포가 수면에서 터지면 산 가스(acidgas, 초록·불붙음)로. 빈 칸(공기)은 기포로 안 그림(액체 움직일 때 한 프레임 깜빡임 제거). 엔진: 기포 칸에 고정 번호(life 1~255, 물질 그림 B로 나감) → 셰이더가 크기·보일지(수 < 1)를 깜빡임 없이 정함. 기본값 크기 0.8, 수 0.56(사용자 지정). 4개 bin 재빌드, 비교 시험 통과.
 - 2026-11-29 실험장 오른쪽 설정창을 스크롤 창(ScrollContainer, 창 크기에 맞춤)에 넣음: 아래쪽 슬라이더도 휠로 내려서 조절. 사용자 PC에서 혀 뒤 네모는 pf_body 0으로 사라짐 확인.
 - 2026-11-29 사용자 요청: 혀 뒤 큰 몸통 끔(`pf_body` 기본 0.4→0). 다만 화로·나무 장면에서는 원래도 혀에 가려 차이가 없었음 — 사용자가 말한 '혀 뒤 네모'는 아직 원인 확인 중.

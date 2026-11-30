@@ -57,7 +57,7 @@ void SandWorld::_physics_process(double) {
 void SandWorld::tick() {
 	if (bodies) bodies->postStep();
 	if (running) for (int k = 0; k < world->RES; k++) world->step();
-	if (bodies) bodies->collapse();
+	if (bodies) { if (collapse_on) bodies->collapse(); else world->broken.clear(); }
 	if (auto_draw) upload();
 	if (bodies) bodies->preStep();
 }
@@ -318,6 +318,26 @@ bool SandWorld::fire(const String &weapon, double x, double y, double dx, double
 	world->fire(wi, x, y, dx, dy, power, size); return true;
 }
 int SandWorld::get_projectile_count() const { return world ? (int)world->projs.size() : 0; }
+String SandWorld::set_weapons_json(const String &json) {
+	if (!world) return "세계가 없음";
+	std::string err; CharString c = json.utf8();
+	const size_t n0 = world->weapons.size();
+	if (!world->loadWeapons(std::string(c.get_data()), err)) return String::utf8(err.c_str());
+	if (world->weapons.size() != n0) { world->projs.clear(); world->beams.clear(); }   // 탄은 무기 번호를 들고 있음. 수가 같으면 날아가는 탄도 새 값을 바로 씀
+	return "";
+}
+String SandWorld::set_bounce_json(const String &json) {
+	if (!world) return "세계가 없음";
+	std::string err; CharString c = json.utf8();
+	if (!world->loadBounce(std::string(c.get_data()), err)) return String::utf8(err.c_str());
+	return "";
+}
+PackedFloat32Array SandWorld::get_projectiles() const {
+	PackedFloat32Array a; if (!world) return a;
+	for (auto &p : world->projs) { a.push_back(p.x); a.push_back(p.y); a.push_back(p.vx); a.push_back(p.vy); a.push_back(p.r); a.push_back(p.bounces); a.push_back(p.life); a.push_back(p.stuck ? 1 : 0); a.push_back(p.w); }
+	return a;
+}
+void SandWorld::clear_projectiles() { if (world) { world->projs.clear(); world->beams.clear(); } }
 void SandWorld::set_bounce_enabled(bool on) { if (world) world->BT.on = on; }
 bool SandWorld::is_bounce_enabled() const { return world && world->BT.on; }
 void SandWorld::wake_all() { if (world) world->wakeAll(); }
@@ -532,6 +552,13 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("weapon_list"), &SandWorld::weapon_list);
 	ClassDB::bind_method(D_METHOD("fire", "weapon", "x", "y", "dx", "dy", "power", "size"), &SandWorld::fire, DEFVAL(1.0), DEFVAL(1.0));
 	ClassDB::bind_method(D_METHOD("get_projectile_count"), &SandWorld::get_projectile_count);
+	ClassDB::bind_method(D_METHOD("set_weapons_json", "json"), &SandWorld::set_weapons_json);
+	ClassDB::bind_method(D_METHOD("set_bounce_json", "json"), &SandWorld::set_bounce_json);
+	ClassDB::bind_method(D_METHOD("get_projectiles"), &SandWorld::get_projectiles);
+	ClassDB::bind_method(D_METHOD("clear_projectiles"), &SandWorld::clear_projectiles);
+	ClassDB::bind_method(D_METHOD("set_collapse_enabled", "v"), &SandWorld::set_collapse_enabled);
+	ClassDB::bind_method(D_METHOD("get_collapse_enabled"), &SandWorld::get_collapse_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "collapse_enabled"), "set_collapse_enabled", "get_collapse_enabled");
 	ClassDB::bind_method(D_METHOD("set_weapons_path", "p"), &SandWorld::set_weapons_path);
 	ClassDB::bind_method(D_METHOD("get_weapons_path"), &SandWorld::get_weapons_path);
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "weapons_path", PROPERTY_HINT_FILE, "*.json"), "set_weapons_path", "get_weapons_path");

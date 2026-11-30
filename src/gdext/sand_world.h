@@ -91,6 +91,12 @@ public:
 	Array weapon_list() const;
 	bool fire(const String &weapon, double x, double y, double dx, double dy, double power = 1.0, double size = 1.0);
 	int get_projectile_count() const;
+	String set_weapons_json(const String &json);   // 무기 표를 통째로 바꿈(실험장에서 값 조절). 오류 글 또는 빈 글
+	String set_bounce_json(const String &json);    // 튕김 표를 통째로 바꿈
+	PackedFloat32Array get_projectiles() const;    // 탄마다 x, y, vx, vy, 반지름, 남은 튕김, 남은 수명, 박힘(0/1), 무기 번호
+	void clear_projectiles();
+	void set_collapse_enabled(bool v) { collapse_on = v; }   // 끄면 떠 있는 벽이 덩어리로 떨어지지 않음(반동 실험장)
+	bool get_collapse_enabled() const { return collapse_on; }
 	void stain(int x, int y, int radius, int material, int amount = 255);   // 벽(단단한 칸)에 물·기름·점액 등을 묻힘
 	bool is_bounce_enabled() const;
 	void wake_all();
@@ -158,6 +164,7 @@ private:
 	String materials_path = "res://sandsim/data/materials.json";
 	String reactions_path = "res://sandsim/data/reactions.json";
 	String bounce_path = "res://sandsim/data/bounce.json";
+	bool collapse_on = true;
 	String weapons_path = "res://sandsim/data/weapons.json";   // 비우면 튕김 없음(원본과 같은 움직임)
 	bool running = true, auto_draw = true;
 	float cell_size = 1.0f;
