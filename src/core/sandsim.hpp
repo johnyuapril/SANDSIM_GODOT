@@ -215,6 +215,7 @@ private:
 	void updateProjs();
 	void beam(int w, double x, double y, double dx, double dy, double power);
 	bool projSolid(int x, int y);
+	bool projOverlap(double x, double y, double r, double &nx, double &ny, int &hx, int &hy);
 	void altFire(int i, int x, int y, int m);
 	void altLiquid(int i, int x, int y, int m);
 	void liquidStep(int i, int x, int y, int m);
