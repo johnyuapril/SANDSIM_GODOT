@@ -37,9 +37,12 @@ func _initialize() -> void:
 	_check("바닥 나눠 그리기", _same(a, b) == 0, "다른 칸 %d" % _same(a, b))
 	var tp := {"x": 100, "y": gb.surface_y(100), "seed": 5, "grow": 1.0}
 	ga.generate("tree", tp)
-	for i in 31:
-		var p2 := tp.duplicate(); p2["grow"] = i / 30.0
+	var cells := PackedInt32Array()
+	for i in 61:
+		var p2 := tp.duplicate(); p2["grow"] = i / 60.0
+		if cells.size() > 0: gb.erase_cells(cells, int(tp["y"]))
 		gb.generate("tree", p2)
+		cells = gb.last_cells()
 	_check("나무 자라기 ≈ 다 자란 나무 (5칸 이하 차이)", _same(a, b) <= 5, "다른 칸 %d" % _same(a, b))
 	var t := {}
 	for k in ["ground", "cliff", "rock", "tree", "water"]:

@@ -21,6 +21,8 @@ public:
 	Array params_info(const String &kind) const;
 	Dictionary defaults(const String &kind) const;
 	int surface_y(int x);
+	PackedInt32Array last_cells() const;
+	Rect2i erase_cells(const PackedInt32Array &cells, int base_y);
 	double last_ms() const { return ms; }
 protected:
 	static void _bind_methods();

@@ -41,6 +41,13 @@ Dictionary NatureGen::defaults(const String &kind) const {
 	return r;
 }
 int NatureGen::surface_y(int x) { return ensure() ? gen->surface(x) : -1; }
+PackedInt32Array NatureGen::last_cells() const { PackedInt32Array a; if (!gen) return a; const auto &v = gen->lastCells(); a.resize((int64_t)v.size()); for (size_t i = 0; i < v.size(); i++) a.set((int64_t)i, v[i]); return a; }
+Rect2i NatureGen::erase_cells(const PackedInt32Array &cells, int base_y) {
+	if (!ensure()) return Rect2i();
+	std::vector<int> v((size_t)cells.size()); for (int64_t i = 0; i < cells.size(); i++) v[(size_t)i] = cells[i];
+	N::Rect r = gen->erase(v, base_y);
+	return r.empty() ? Rect2i() : Rect2i(r.x0, r.y0, r.x1 - r.x0 + 1, r.y1 - r.y0 + 1);
+}
 
 void NatureGen::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("attach", "sim"), &NatureGen::attach);
@@ -51,4 +58,6 @@ void NatureGen::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("defaults", "kind"), &NatureGen::defaults);
 	ClassDB::bind_method(D_METHOD("surface_y", "x"), &NatureGen::surface_y);
 	ClassDB::bind_method(D_METHOD("last_ms"), &NatureGen::last_ms);
+	ClassDB::bind_method(D_METHOD("last_cells"), &NatureGen::last_cells);
+	ClassDB::bind_method(D_METHOD("erase_cells", "cells", "base_y"), &NatureGen::erase_cells);
 }

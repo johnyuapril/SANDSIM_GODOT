@@ -55,12 +55,14 @@ public:
 	explicit Gen(World *w);
 	// kind: "ground" "cliff" "rock" "tree" "water". 빠진 값은 기본값. 그린 범위를 돌려줌
 	Rect generate(const std::string &kind, const Params &p);
-	int surface(int x) const;   // 그 열에서 위에서부터 처음 만나는 땅 칸의 y (없으면 H)
+	int surface(int x) const;
+	const std::vector<int> &lastCells() const { return last; }   // 방금 generate가 그린 칸(y*W+x)
+	Rect erase(const std::vector<int> &cells, int baseY);        // 그 칸들 중 아직 나무·풀인 것을 되돌림(자라는 나무를 다시 그리기 전에)   // 그 열에서 위에서부터 처음 만나는 땅 칸의 y (없으면 H)
 	const Mats &mats() const { return M; }
 	Canvas &canvas() { return *cv; }
 	~Gen();
 private:
-	World *w; Canvas *cv; Mats M;
+	World *w; Canvas *cv; Mats M; std::vector<int> last;
 };
 
 }   // namespace nature

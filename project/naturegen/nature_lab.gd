@@ -103,7 +103,10 @@ func _physics_process(_dt: float) -> void:
 		g["t"] += 1.0
 		var p: Dictionary = g["p"]
 		p["grow"] = clampf(g["t"] / g["dur"], 0.0, 1.0)
+		# 나무 전체가 커지므로 앞 모습을 지우고 다시 그린다(지운 칸 = 지난번에 그린 칸 중 아직 나무·풀인 것)
+		if g.has("cells"): ng.erase_cells(g["cells"], int(p["y"]))
 		ng.generate("tree", p)
+		g["cells"] = ng.last_cells()
 		g["ms"] = ng.last_ms()
 		if p["grow"] >= 1.0: growing.erase(g)
 	if growing.size() > 0 or Engine.get_physics_frames() % 30 == 0: _info()
@@ -132,7 +135,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 				var p: Dictionary = ng.defaults("tree")
 				if sel < items.size() and items[sel]["kind"] == "tree": p = (items[sel]["p"] as Dictionary).duplicate()
 				p["x"] = c.x; p["y"] = ng.surface_y(c.x); p["seed"] = randi() % 99999; p["grow"] = 0.0   # 밑동 높이를 고정(뿌리가 땅을 바꿔도 같은 자리에서 자람)
-				growing.append({"p": p, "t": 0.0, "dur": 600.0})   # 10초 동안 자람
+				growing.append({"p": p, "t": 0.0, "dur": 720.0})   # 12초 동안 자람
 			2:
 				var p2: Dictionary = ng.defaults("rock")
 				if sel < items.size() and items[sel]["kind"] == "rock": p2 = (items[sel]["p"] as Dictionary).duplicate()

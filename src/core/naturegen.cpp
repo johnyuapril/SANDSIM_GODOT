@@ -134,6 +134,7 @@ struct WorldCanvas : Canvas {
 
 struct Ctx {
 	Canvas &c; const Mats &M; const Params &p; const KindDef *k; Rect r;
+	std::vector<int> *written = nullptr;   // 이번에 그린 칸(지우고 다시 그릴 때 씀)
 	double v(const char *key) const {
 		auto it = p.find(key); if (it != p.end()) return it->second;
 		for (auto &d : k->params) if (std::string(d.key) == key) return d.def;
@@ -142,9 +143,9 @@ struct Ctx {
 	int get(int x, int y) const { return c.get(x, y); }
 	bool air(int x, int y) const { return c.get(x, y) == M.air; }
 	bool ground(int x, int y) const { const int m = c.get(x, y); return m >= 0 && m < (int)M.ground.size() && M.ground[m]; }
-	void put(int x, int y, int m) { if (m < 0 || x < 0 || y < 0 || x >= c.W || y >= c.H) return; if (c.get(x, y) == m) return; c.put(x, y, m); r.add(x, y); }
+	void put(int x, int y, int m) { if (m < 0 || x < 0 || y < 0 || x >= c.W || y >= c.H) return; if (c.get(x, y) == m) return; c.put(x, y, m); r.add(x, y); if (written) written->push_back(y * c.W + x); }
 	void putAir(int x, int y, int m) { if (air(x, y)) put(x, y, m); }   // 빈 칸에만
-	void putS(int x, int y, int m, int sh) { if (m < 0 || x < 0 || y < 0 || x >= c.W || y >= c.H) return; if (c.get(x, y) != m) { c.put(x, y, m); r.add(x, y); } c.shade(x, y, sh); }
+	void putS(int x, int y, int m, int sh) { if (m < 0 || x < 0 || y < 0 || x >= c.W || y >= c.H) return; if (c.get(x, y) != m) { c.put(x, y, m); r.add(x, y); } c.shade(x, y, sh); if (written) written->push_back(y * c.W + x); }
 	bool isLeaf(int m) const { return m >= 0 && m < (int)M.leafy.size() && M.leafy[m]; }
 	bool isWood(int m) const { return m >= 0 && m < (int)M.woody.size() && M.woody[m]; }
 	int surface(int x) const { for (int y = 0; y < c.H; y++) if (ground(x, y)) return y; return c.H; }
@@ -348,13 +349,16 @@ struct TBr { std::vector<double> x, y, w, d; int depth; double tb; int parent; }
 struct TLeaf { double x, y; int shape; double tb, ax, ay, ar; };                     // ax,ay,ar: 이 잎이 속한 뭉치 중심·반지름
 
 // 잎 모양: 칸 (dx, dy, 밝기 더함)
-static const int LEAF_SHAPES[][6][3] = {
-	{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {1, 1, -1}, {9, 9, 0}, {9, 9, 0}},                    // 2x2
-	{{0, 0, 1}, {1, 0, 1}, {2, 0, 0}, {0, 1, 0}, {1, 1, -1}, {9, 9, 0}},                    // 3x2 오른쪽 아래 빠짐
-	{{1, 0, 1}, {0, 1, 1}, {1, 1, 0}, {2, 1, 0}, {1, 2, -1}, {9, 9, 0}},                    // 작은 +
-	{{1, 0, 1}, {2, 0, 0}, {0, 1, 1}, {1, 1, 0}, {2, 1, -1}, {3, 1, -1}},                   // 4x2 비스듬
-	{{0, 0, 1}, {0, 1, 0}, {1, 1, 0}, {1, 2, -1}, {9, 9, 0}, {9, 9, 0}},                    // 세로 늘어짐
-	{{0, 0, 0}, {1, 0, 0}, {2, 0, -1}, {9, 9, 0}, {9, 9, 0}, {9, 9, 0}},                    // 바늘잎(침엽수)
+static const int LEAF_SHAPES[][8][3] = {
+	{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {1, 1, -1}, {9, 9, 0}},                          // 2x2
+	{{0, 0, 1}, {1, 0, 1}, {2, 0, 0}, {0, 1, 0}, {1, 1, -1}, {9, 9, 0}},               // 3x2 오른쪽 아래 빠짐
+	{{1, 0, 1}, {0, 1, 1}, {1, 1, 0}, {2, 1, 0}, {1, 2, -1}, {9, 9, 0}},               // 작은 +
+	{{1, 0, 1}, {2, 0, 0}, {0, 1, 1}, {1, 1, 0}, {2, 1, -1}, {3, 1, -1}, {9, 9, 0}},   // 4x2 비스듬
+	{{0, 0, 1}, {0, 1, 0}, {1, 1, 0}, {1, 2, -1}, {9, 9, 0}},                          // 세로 늘어짐
+	{{0, 0, 0}, {1, 0, 0}, {2, 0, -1}, {9, 9, 0}},                                     // 바늘잎(침엽수)
+	{{1, 0, 1}, {2, 0, 1}, {0, 1, 1}, {1, 1, 0}, {2, 1, 0}, {3, 1, 0}, {2, 2, -1}, {9, 9, 0}},   // 어린 잎: 오른쪽으로 뻗은 큰 잎
+	{{2, 0, 1}, {1, 0, 1}, {0, 1, 0}, {1, 1, 0}, {2, 1, 0}, {3, 1, 1}, {1, 2, -1}, {9, 9, 0}},   // 어린 잎: 왼쪽
+	{{1, 0, 1}, {0, 1, 1}, {1, 1, 0}, {2, 1, 0}, {1, 2, 0}, {2, 2, -1}, {1, 3, -1}, {9, 9, 0}},  // 어린 잎: 늘어진
 };
 
 static void genTree(Ctx &C) {
@@ -418,9 +422,10 @@ static void genTree(Ctx &C) {
 		const double len0 = height * (1 - decay) / std::max(0.05, 1 - std::pow(decay, depth + 1)) * 1.15;
 		grow(grow, bx, by, lean, len0, trunk, depth, -1, sideBend);
 	}
-	// ---- 2. 자라는 때: 뿌리에서 거리 순서 ----
-	// 가지 시작 시각 = 부모 시작 + (붙은 자리까지 거리)/빠르기 + 단계마다 잠깐 쉼
-	double maxEnd = 0; const double lag = 0.6;   // 거리 단위로 잰 쉼(칸)
+	// ---- 2. 자라는 때 ----
+	// 0 ~ sprout: 떡잎·새순. 그 뒤 나무 전체가 커지면서(크기 S) 가지가 뿌리 쪽부터 차례로 돋는다
+	const double sprout = 0.08, branchGrow = 0.1;
+	double maxEnd = 0;
 	std::vector<double> t0(brs.size(), 0);
 	for (size_t i = 0; i < brs.size(); i++) {
 		TBr &b = brs[i];
@@ -428,21 +433,22 @@ static void genTree(Ctx &C) {
 			const TBr &p = brs[b.parent];
 			double best = 1e9, dd = p.d.back();
 			for (size_t j = 0; j < p.x.size(); j++) { const double e = std::hypot(p.x[j] - b.x[0], p.y[j] - b.y[0]); if (e < best) { best = e; dd = p.d[j]; } }
-			t0[i] = t0[b.parent] + dd + lag * (1 + height * 0.04);
+			t0[i] = t0[b.parent] + dd + 0.6 * (1 + height * 0.04);
 		}
-		maxEnd = std::max(maxEnd, t0[i] + b.d.back());
+		maxEnd = std::max(maxEnd, t0[i] + b.d.back() * 0.3);
 	}
-	const double woodEnd = 0.72;   // 나무는 나이 0~0.72 동안 다 자람, 잎은 0.95까지 돋음
-	const double V = maxEnd / woodEnd;   // 칸/나이
-	for (size_t i = 0; i < brs.size(); i++) brs[i].tb = t0[i] / V;
-	auto lenAt = [&](const TBr &b, double a) { return std::max(0.0, (a - b.tb) * V); };
+	for (size_t i = 0; i < brs.size(); i++) brs[i].tb = sprout + 0.55 * t0[i] / std::max(1e-6, maxEnd);
+	auto fracAt = [&](const TBr &b, double a) { return std::max(0.0, std::min(1.0, (a - b.tb) / (b.parent < 0 ? 0.04 : branchGrow))); };
+	const double S = age <= sprout ? 0.0 : 0.14 + 0.86 * std::pow((age - sprout) / (1 - sprout), 0.7);   // 나무 전체 크기
+	auto TX = [&](double px) { return bx + (px - bx) * S; };
+	auto TY = [&](double py) { return by + (py - by) * S; };
 
 	// ---- 3. 잎 (다 자란 모습 기준으로 자리·돋는 때를 정함) ----
-	std::vector<TLeaf> leaves;
+	std::vector<TLeaf> leaves; std::vector<double> rank;
 	if (kind != 2 && C.M.leaf >= 0 && leafR > 0 && leafy > 0) {
 		for (size_t i = 0; i < brs.size(); i++) {
 			const TBr &b = brs[i];
-			const bool tipBranch = kind == 1 || b.depth >= std::max(1, depth - 2) || (kind == 3);
+			const bool tipBranch = kind == 1 || b.depth >= 1 || (kind == 3);   // 줄기 말고 모든 가지에 잎(속이 빈 수관 방지)
 			const double fromD = kind == 1 ? 1.0 : (b.depth == 0 ? b.d.back() * 0.45 : (tipBranch ? 0 : b.d.back() * 0.6));
 			if (!tipBranch && b.depth == 0 && kind != 0) continue;
 			const double step = kind == 1 ? 1.2 : 1.6;
@@ -451,7 +457,7 @@ static void genTree(Ctx &C) {
 				const double f = (d - b.d[j - 1]) / std::max(1e-6, b.d[j] - b.d[j - 1]);
 				const double px = b.x[j - 1] + (b.x[j] - b.x[j - 1]) * f, py = b.y[j - 1] + (b.y[j] - b.y[j - 1]) * f;
 				const bool tip = d + step > b.d.back();
-				const double rr = kind == 1 ? leafR * 0.35 + 1 : (tip ? leafR : leafR * 0.75);
+				const double rr = kind == 1 ? leafR * 0.35 + 1 : (tip ? leafR : leafR * (b.depth >= depth - 1 ? 0.75 : 0.9));
 				// 덮을 넓이 / 잎 한 장 넓이(≈4칸) 만큼: 끝은 둥근 뭉치, 가지 옆은 띠
 				const double area = tip ? PI * rr * rr : 2 * rr * step;
 				const int nl = (int)std::round(leafy * area / (kind == 1 ? 2.2 : 3.6));
@@ -459,18 +465,20 @@ static void genTree(Ctx &C) {
 					const double a = R.r(-PI, PI), rad = rr * std::sqrt(R.f());
 					TLeaf L; L.x = px + std::cos(a) * rad; L.y = py + std::sin(a) * rad * (kind == 1 ? 0.6 : 0.85) - (kind == 1 ? 0 : rr * 0.15);
 					L.shape = kind == 1 ? 5 : (int)(R.f() * 5);
-					L.tb = b.tb + d / V + 0.015 + R.r(0, 0.08);
+					// 가지가 그 자리까지 자란 뒤 한 장씩
+					L.tb = b.tb + (d / std::max(1.0, b.d.back())) * branchGrow + 0.01 + R.r(0, 0.14);
 					L.ax = px; L.ay = py - (kind == 1 ? 0 : rr * 0.15); L.ar = rr;
 					leaves.push_back(L);
 				}
 			}
 		}
 		std::stable_sort(leaves.begin(), leaves.end(), [](const TLeaf &a, const TLeaf &b) { return a.tb < b.tb; });
-		// 잎이 0.95까지 다 돋게 시간을 맞춤
 		double lt = 0; for (auto &L : leaves) lt = std::max(lt, L.tb);
-		if (lt > 0.95) for (auto &L : leaves) L.tb = L.tb * 0.95 / lt;
+		if (lt > 0.95) for (auto &L : leaves) L.tb = sprout + (L.tb - sprout) * (0.95 - sprout) / (lt - sprout);
+		Rng RK(s * 7 + 3); rank.resize(leaves.size()); for (auto &r : rank) r = RK.f();
 	}
-	// 수관 전체 중심·크기(빛 계산용)
+	// 어릴 땐 잎이 드문드문(큰 잎 몇 장), 자라며 빽빽해짐
+	const double dens = std::max(0.3, std::min(1.0, 0.3 + 0.7 * (age - 0.2) / 0.55));
 	double cx0 = 1e9, cx1 = -1e9, cy0 = 1e9, cy1 = -1e9;
 	for (auto &L : leaves) { cx0 = std::min(cx0, L.x); cx1 = std::max(cx1, L.x); cy0 = std::min(cy0, L.y); cy1 = std::max(cy1, L.y); }
 	const double ccx = (cx0 + cx1) * 0.5, ccy = (cy0 + cy1) * 0.5, crx = std::max(2.0, (cx1 - cx0) * 0.5), cry = std::max(2.0, (cy1 - cy0) * 0.5);
@@ -479,107 +487,129 @@ static void genTree(Ctx &C) {
 	const double lx = -0.55, ly = -0.72, lz = 0.42;   // 빛: 왼쪽 위 앞
 	auto bark = [&](int t) { return fb(C.M.barkT[t], wood); };
 	auto leafM = [&](int t) { t = std::max(0, std::min(4, t)); return fb(C.M.leafT[t], C.M.leaf); };
-	const double thick = 0.35 + 0.65 * age;   // 나이에 따라 굵어짐
+	// 줄기 색: 아주 어릴 땐 초록 새순, 그다음 밝은 껍질, 다 자라면 빛·그늘 3단계
+	auto stemM = [&](int t) {
+		if (age < sprout + 0.1) return leafM(t + 1);
+		if (age < 0.4) return bark(std::max(0, t - 1));
+		return bark(t);
+	};
+	const double thick = S * (0.55 + 0.45 * age);   // 크기와 함께, 나이 들수록 더 굵게
 	// 4-1 줄기·가지(굵은 줄기는 잎이 덮지 못하게 따로 표시)
 	std::vector<std::pair<int, int>> trunkCells;
-	for (auto &b : brs) {
-		const double L = lenAt(b, age); if (L <= 0) continue;
+	if (S > 0) for (auto &b : brs) {
+		const double fr = fracAt(b, age); if (fr <= 0) continue;
+		const double L = b.d.back() * fr;
 		for (size_t j = 1; j < b.x.size(); j++) {
 			if (b.d[j - 1] >= L) break;
 			const double f = std::min(1.0, (L - b.d[j - 1]) / std::max(1e-6, b.d[j] - b.d[j - 1]));
-			const double ex = b.x[j - 1] + (b.x[j] - b.x[j - 1]) * f, ey = b.y[j - 1] + (b.y[j] - b.y[j - 1]) * f;
-			const double seg = std::hypot(ex - b.x[j - 1], ey - b.y[j - 1]); const int steps = std::max(1, (int)std::ceil(seg * 2));
-			// 자라는 끝은 가늘게
+			const double x0 = TX(b.x[j - 1]), y0 = TY(b.y[j - 1]);
+			const double ex = TX(b.x[j - 1] + (b.x[j] - b.x[j - 1]) * f), ey = TY(b.y[j - 1] + (b.y[j] - b.y[j - 1]) * f);
+			const double seg = std::hypot(ex - x0, ey - y0); const int steps = std::max(1, (int)std::ceil(seg * 2));
 			for (int i = 0; i <= steps; i++) {
-				const double t = (double)i / steps; const double px = b.x[j - 1] + (ex - b.x[j - 1]) * t, py = b.y[j - 1] + (ey - b.y[j - 1]) * t;
+				const double t = (double)i / steps; const double px = x0 + (ex - x0) * t, py = y0 + (ey - y0) * t;
 				const double dHere = b.d[j - 1] + (b.d[j] - b.d[j - 1]) * f * t;
-				const double tipTaper = std::min(1.0, (L - dHere) / 3.0 + 0.35);
+				const double tipTaper = std::min(1.0, (L - dHere) / 3.0 + 0.35);   // 자라는 끝은 가늘게
 				const double r = std::max(0.5, (b.w[j - 1] + (b.w[j] - b.w[j - 1]) * f * t) * 0.5 * thick * tipTaper);
 				const int R0 = (int)std::ceil(r) + 1;
 				for (int yy = (int)std::floor(py) - R0; yy <= (int)std::floor(py) + R0; yy++) for (int xx = (int)std::floor(px) - R0; xx <= (int)std::floor(px) + R0; xx++) {
 					const double dx = xx + 0.5 - px, dy = yy + 0.5 - py; if (dx * dx + dy * dy > r * r + 0.25) continue;
 					const int c = C.get(xx, yy); if (c < 0) continue;
 					if (!(c == C.M.air || C.isLeaf(c) || C.isWood(c))) continue;
-					// 빛 쪽(왼쪽)은 밝게, 반대쪽은 어둡게. 수관 속 가지는 그늘
-					const double side = r > 0.9 ? (dx * -0.9 + dy * -0.3) / r : 0;
-					int t = side > 0.35 ? 0 : (side < -0.25 ? 2 : 1);
-					if (b.depth > 0 && !leaves.empty() && yy < cy1 && std::fabs(xx - ccx) < crx) t = 2;
-					if (C.isWood(c) && c == bark(0) && t > 0 && false) continue;
-					C.putS(xx, yy, bark(t), 128);
+					const double side = r > 0.9 ? (dx * -0.9 + dy * -0.3) / r : 0;   // 빛 쪽(왼쪽)은 밝게
+					int tt = side > 0.35 ? 0 : (side < -0.25 ? 2 : 1);
+					if (b.depth > 0 && !leaves.empty() && age > 0.5 && yy < TY(cy1) && std::fabs(xx - TX(ccx)) < crx * S) tt = 2;   // 수관 속 가지는 그늘
+					C.putS(xx, yy, stemM(tt), 128);
 					if (r >= 1.2) trunkCells.push_back({xx, yy});
 				}
 			}
 		}
 	}
-	// 4-2 밑동 넓게 + 뿌리(흙 속으로), 밑동 풀
-	if (kind != 3) {
+	// 4-2 밑동 넓게 + 뿌리(흙 속으로)
+	if (kind != 3 && S > 0) {
 		const double flare = trunk * 0.5 * thick;
-		for (int yy = (int)by - 2; yy <= (int)by; yy++) for (int xx = (int)(bx - flare - 2); xx <= (int)(bx + flare + 2); xx++) {
-			const double w = flare + (yy - (by - 3)) * 0.7; if (std::fabs(xx + 0.5 - bx) > w) continue;
-			const int c = C.get(xx, yy); if (c == C.M.air || C.isLeaf(c) || (c >= 0 && c < (int)C.M.soft.size() && C.M.soft[c])) C.putS(xx, yy, bark(xx + 0.5 < bx ? 1 : 2), 128);
+		if (flare > 0.8) for (int yy = (int)by - 2; yy <= (int)by; yy++) for (int xx = (int)(bx - flare - 2); xx <= (int)(bx + flare + 2); xx++) {
+			const double w = flare + (yy - (by - 3)) * 0.7 * std::min(1.0, S * 2); if (std::fabs(xx + 0.5 - bx) > w) continue;
+			const int c = C.get(xx, yy); if (c == C.M.air || C.isLeaf(c) || (c >= 0 && c < (int)C.M.soft.size() && C.M.soft[c])) C.putS(xx, yy, stemM(xx + 0.5 < bx ? 1 : 2), 128);
 		}
 		for (int i = 0; i < roots; i++) {
 			Rng RR(s * 31 + 1000 + i);
 			const double side = (i % 2 == 0) ? 1 : -1;
 			double a = PI + side * RR.r(0.7, 1.35); double px = bx, py = by - 0.5;
-			const double lenFull = height * 0.2 * RR.r(0.7, 1.3), len = lenFull * std::min(1.0, age / woodEnd * 1.3);
+			const double lenFull = height * 0.2 * RR.r(0.7, 1.3) * S, len = lenFull;
 			const double w0 = std::max(1.0, trunk * 0.55 * thick);
 			for (double d = 0; d < len; d += 0.5) {
 				px += std::sin(a) * 0.5; py -= std::cos(a) * 0.5; a += side * RR.r(-0.02, 0.06);
-				const double r = std::max(0.5, w0 * (1 - d / lenFull) * 0.5);
+				const double r = std::max(0.5, w0 * (1 - d / std::max(1.0, lenFull)) * 0.5);
 				for (int yy = (int)std::floor(py - r); yy <= (int)std::floor(py + r); yy++) for (int xx = (int)std::floor(px - r); xx <= (int)std::floor(px + r); xx++) {
 					const int c = C.get(xx, yy); if (c >= 0 && c < (int)C.M.soft.size() && C.M.soft[c]) C.putS(xx, yy, bark(2), 128);
 				}
 			}
 		}
 	}
-	// 4-3 새싹 떡잎(어릴 때만)
-	const double sprout = 0.07;
-	if (kind != 2 && age < sprout && age > 0) {
-		const double h = 1 + age / sprout * 3; const int tx = (int)bx, ty = (int)(by - h);
-		C.putS(tx - 1, ty, leafM(0), 128); C.putS(tx + 1, ty, leafM(0), 128); C.putS(tx - 2, ty + 1, leafM(1), 128); C.putS(tx + 2, ty + 1, leafM(1), 128);
-	} else if (kind != 2 && age >= sprout && age < sprout + 0.08) {   // 떡잎 떨어짐
-		for (double h = 1; h <= 4.01; h += 1) { const int tx = (int)bx, ty = (int)(by - h); for (int dx : {-2, -1, 1, 2}) for (int dy : {0, 1}) { const int c = C.get(tx + dx, ty + dy); if (C.isLeaf(c)) C.put(tx + dx, ty + dy, C.M.air); } }
+	// 4-3 떡잎·새순 (0 ~ sprout, 그 뒤 잠깐 시들어 있다 사라짐)
+	if (kind != 2 && age > 0 && age < sprout + 0.12) {
+		const int tx = (int)std::floor(bx), base = (int)std::floor(by) - 1;
+		const double f = std::min(1.0, age / sprout);
+		const int h = 1 + (int)std::round(f * 5);
+		const bool wilt = age >= sprout + 0.05;
+		if (age < sprout) for (int k = 0; k < h; k++) C.putS(tx, base - k, leafM(2), 128);   // 새순 줄기
+		const int cy = base - std::min(h, 3);
+		if (f > 0.12) {   // 떡잎 두 장(둥글고 큼)
+			const int t0 = wilt ? 3 : 0;
+			const int L[][3] = {{-1, 0, 0}, {-2, 0, 0}, {-3, 0, 1}, {-2, -1, 0}, {-3, 1, 1}, {1, 0, 0}, {2, 0, 0}, {3, 0, 1}, {2, -1, 0}, {3, 1, 2}};
+			for (auto &q : L) { const int yy = cy + q[1] + (wilt ? 1 : 0); const int c = C.get(tx + q[0], yy); if (c == C.M.air || C.isLeaf(c)) C.putS(tx + q[0], yy, leafM(t0 + q[2]), 128); }
+		}
+		if (f > 0.55 && age < sprout) {   // 본잎 한 쌍
+			const int ty = base - h + 1;
+			const int L[][3] = {{-1, 0, 0}, {-2, -1, 0}, {1, 0, 1}, {2, -1, 1}};
+			for (auto &q : L) { const int c = C.get(tx + q[0], ty + q[1]); if (c == C.M.air || C.isLeaf(c)) C.putS(tx + q[0], ty + q[1], leafM(q[2]), 128); }
+		}
 	}
-	// 4-4 잎: 돋은 순서대로(나중 잎이 위에)
-	std::vector<unsigned char> trunkMask;   // 굵은 줄기 칸은 잎이 덮지 않음
-	const int mx0 = (int)std::floor(std::min(cx0, bx - trunk * 3)) - 4, my0 = (int)std::floor(std::min(cy0, by - height)) - 6;
-	const int mw = (int)std::ceil(std::max(cx1, bx + trunk * 3)) + 6 - mx0, mh = (int)std::ceil(by) + 4 - my0;
-	if (mw > 0 && mh > 0 && mw * mh < 4000000) {
-		trunkMask.assign((size_t)mw * mh, 0);
-		for (auto &tc : trunkCells) { const int ix = tc.first - mx0, iy = tc.second - my0; if (ix >= 0 && iy >= 0 && ix < mw && iy < mh) trunkMask[iy * mw + ix] = 1; }
-	}
-	for (auto &L : leaves) {
-		if (age < L.tb) break;
-		const bool fresh = age - L.tb < 0.07;
-		// 뭉치 구(球)의 빛 + 수관 전체의 빛
-		double nx = (L.x - L.ax) / L.ar, ny = (L.y - L.ay) / L.ar; double n2 = nx * nx + ny * ny; if (n2 > 1) { nx /= std::sqrt(n2); ny /= std::sqrt(n2); n2 = 1; }
-		const double lamL = nx * lx + ny * ly + std::sqrt(1 - n2) * lz;
-		double gx = (L.x - ccx) / crx, gy = (L.y - ccy) / cry; double g2 = gx * gx + gy * gy; if (g2 > 1) { gx /= std::sqrt(g2); gy /= std::sqrt(g2); g2 = 1; }
-		const double lamG = gx * lx + gy * ly + std::sqrt(1 - g2) * lz;
-		// 뭉치 아래쪽 가장자리는 다음 뭉치와 겹치는 틈이라 더 어둡게(수관의 주름)
-		const double crease = (ny > 0.45 && n2 > 0.35) ? 0.35 * (ny - 0.45) / 0.55 : 0;
-		double v = 0.65 * lamL + 0.45 * lamG - 0.26 - 0.3 * std::max(0.0, gy) - crease + 0.1 * noise2(L.x * 0.3, L.y * 0.3, s + 60);
-		int tone = v > 0.62 ? 0 : v > 0.36 ? 1 : v > 0.08 ? 2 : v > -0.22 ? 3 : 4;
-		if (kind == 1) tone = std::max(1, std::min(4, tone + 1));   // 침엽수는 짙게
-		if (fresh) tone = std::max(0, tone - 2);        // 막 돋은 잎은 연두
-		const int lx0 = (int)std::floor(L.x), ly0 = (int)std::floor(L.y);
-		for (int k = 0; k < 6; k++) {
-			const int *px = LEAF_SHAPES[L.shape][k]; if (px[0] == 9) break;
-			const int xx = lx0 + px[0], yy = ly0 + px[1];
-			const int c = C.get(xx, yy); if (c < 0) continue;
-			if (!(c == C.M.air || C.isLeaf(c) || C.isWood(c))) continue;
-			if (!trunkMask.empty()) { const int ix = xx - mx0, iy = yy - my0; if (ix >= 0 && iy >= 0 && ix < mw && iy < mh && trunkMask[iy * mw + ix]) continue; }
-			C.putS(xx, yy, leafM(tone - px[2]), 128);
+	// 4-4 잎: 돋은 순서대로(나중 잎이 위에). 크기가 작을 땐 큰 잎 모양
+	if (S > 0 && !leaves.empty()) {
+		std::vector<unsigned char> trunkMask;   // 굵은 줄기 칸은 잎이 덮지 않음
+		int mx0 = 1 << 30, my0 = 1 << 30, mx1 = -(1 << 30), my1 = -(1 << 30);
+		for (auto &tc : trunkCells) { mx0 = std::min(mx0, tc.first); mx1 = std::max(mx1, tc.first); my0 = std::min(my0, tc.second); my1 = std::max(my1, tc.second); }
+		const int mw = mx1 - mx0 + 1, mh = my1 - my0 + 1;
+		if (!trunkCells.empty() && mw * mh < 4000000) {
+			trunkMask.assign((size_t)mw * mh, 0);
+			for (auto &tc : trunkCells) trunkMask[(tc.second - my0) * mw + (tc.first - mx0)] = 1;
+		}
+		const bool young = S < 0.5;
+		for (size_t li = 0; li < leaves.size(); li++) {
+			const TLeaf &L = leaves[li];
+			if (age < L.tb) break;
+			if (rank[li] > dens) continue;
+			// 그 잎이 달린 가지가 화면에 있어야(어린 나무에서 허공에 뜬 잎 방지)
+			const bool fresh = age - L.tb < 0.05;
+			double nx = (L.x - L.ax) / L.ar, ny = (L.y - L.ay) / L.ar; double n2 = nx * nx + ny * ny; if (n2 > 1) { nx /= std::sqrt(n2); ny /= std::sqrt(n2); n2 = 1; }
+			const double lamL = nx * lx + ny * ly + std::sqrt(1 - n2) * lz;
+			double gx = (L.x - ccx) / crx, gy = (L.y - ccy) / cry; double g2 = gx * gx + gy * gy; if (g2 > 1) { gx /= std::sqrt(g2); gy /= std::sqrt(g2); g2 = 1; }
+			const double lamG = gx * lx + gy * ly + std::sqrt(1 - g2) * lz;
+			const double crease = (ny > 0.45 && n2 > 0.35) ? 0.35 * (ny - 0.45) / 0.55 : 0;   // 뭉치 아래 틈(수관 주름)
+			double v = 0.65 * lamL + 0.45 * lamG - 0.26 - 0.3 * std::max(0.0, gy) - crease + 0.1 * noise2(L.x * 0.3, L.y * 0.3, s + 60);
+			if (young) v += 0.25;   // 어린 나무는 잎이 드물어 그늘이 적음
+			int tone = v > 0.62 ? 0 : v > 0.36 ? 1 : v > 0.08 ? 2 : v > -0.22 ? 3 : 4;
+			if (kind == 1) tone = std::max(1, std::min(4, tone + 1));   // 침엽수는 짙게
+			if (fresh) tone = std::max(0, tone - 2);                    // 막 돋은 잎은 연두
+			const int shape = (young && kind != 1) ? 6 + (int)(rank[li] * 3) % 3 : L.shape;
+			const int lx0 = (int)std::floor(TX(L.x)), ly0 = (int)std::floor(TY(L.y));
+			for (int k = 0; k < 8; k++) {
+				const int *px = LEAF_SHAPES[shape][k]; if (px[0] == 9) break;
+				const int xx = lx0 + px[0], yy = ly0 + px[1];
+				const int c = C.get(xx, yy); if (c < 0) continue;
+				if (!(c == C.M.air || C.isLeaf(c) || C.isWood(c))) continue;
+				if (!trunkMask.empty()) { const int ix = xx - mx0, iy = yy - my0; if (ix >= 0 && iy >= 0 && ix < mw && iy < mh && trunkMask[iy * mw + ix]) continue; }
+				C.putS(xx, yy, leafM(tone - px[2]), 128);
+			}
 		}
 	}
 	// 4-5 밑동 풀 덤불
-	if (kind != 1 && kind != 2 && C.M.grassT[1] >= 0 && age > 0.15) {
-		const double gw = (trunk * 2.5 + 5) * std::min(1.0, (age - 0.15) / 0.4);
+	if (kind != 1 && kind != 2 && C.M.grassT[1] >= 0 && age > 0.3) {
+		const double gw = (trunk * 2.5 + 5) * S * std::min(1.0, (age - 0.3) / 0.3);
 		for (int xx = (int)(bx - gw); xx <= (int)(bx + gw); xx++) {
-			const double f = 1 - std::fabs(xx + 0.5 - bx) / gw; if (f <= 0) continue;
-			// 밑동 높이 기준(땅이 꺼진 곳만 아래로): 이미 그린 풀을 땅으로 보고 쌓아 올리지 않게
-			int gy = sy; for (int k = 0; k < 4 && !C.ground(xx, gy); k++) gy++;
+			const double f = 1 - std::fabs(xx + 0.5 - bx) / std::max(0.5, gw); if (f <= 0) continue;
+			int gy = sy; for (int k = 0; k < 4 && !C.ground(xx, gy); k++) gy++;   // 밑동 높이 기준(이미 그린 풀 위로 쌓지 않게)
 			const int n = (int)std::round(f * 2.2 + 0.8 * noise1(xx * 0.7, s + 70));
 			for (int k = 1; k <= n; k++) { const int yy = gy - k; if (!C.air(xx, yy)) continue; C.putS(xx, yy, C.M.grassT[k == n ? 0 : 1], 128); }
 		}
@@ -652,11 +682,28 @@ Gen::Gen(World *wp) : w(wp), cv(new WorldCanvas(wp)) {
 	if (M.dirtwall < 0) M.dirtwall = M.rock; if (M.dirt < 0) M.dirt = M.rock;
 }
 Gen::~Gen() { delete cv; }
+// 나무가 그린 칸을 되돌림: 아직 나무 물질이면 밑동 줄(baseY)보다 위는 빈 칸, 땅속은 흙벽, 밑동 줄은 풀
+Rect Gen::erase(const std::vector<int> &cells, int baseY) {
+	Rect r; const int W = w->W, H = w->H;
+	for (int i : cells) {
+		if (i < 0 || i >= W * H) continue;
+		const int x = i % W, y = i / W; const int m = cv->get(x, y);
+		const bool mine = (m >= 0 && m < (int)M.leafy.size() && (M.leafy[m] || M.woody[m])) || m == M.grassT[0] || m == M.grassT[1] || m == M.grassT[2];
+		if (!mine) continue;
+		int to = M.air;
+		if (baseY >= 0 && y > baseY) to = M.dirtwall; else if (baseY >= 0 && y == baseY) to = fb(M.grassT[1], M.dirtwall);
+		if (m == to) continue;
+		cv->put(x, y, to); r.add(x, y);
+	}
+	if (!r.empty()) w->markRect(std::max(0, r.x0 - 1), std::max(0, r.y0 - 1), std::min(W - 1, r.x1 + 1), std::min(H - 1, r.y1 + 1));
+	return r;
+}
 int Gen::surface(int x) const { Params p; Ctx C{*cv, M, p, &kinds()[0], {}}; return C.surface(x); }
 
 Rect Gen::generate(const std::string &k, const Params &p) {
 	const KindDef *kd = kind(k); if (!kd) return {};
 	Ctx C{*cv, M, p, kd, {}};
+	last.clear(); C.written = &last;
 	if (k == "ground") genGround(C);
 	else if (k == "cliff") genCliff(C);
 	else if (k == "rock") genRock(C);

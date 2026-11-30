@@ -38,11 +38,13 @@ func _process(_d: float) -> bool:
 		if frame == 3:
 			lab.click_mode = 1
 			lab.items = [lab._item("ground", {"seed": 4, "amp": 6})]; lab.rebuild()
-			for x in [70, 160, 250]:
-				var p: Dictionary = lab.ng.defaults("tree"); p["x"] = x; p["y"] = lab.ng.surface_y(x); p["seed"] = x; p["grow"] = 0.0; p["kind"] = [0, 1, 0][[70, 160, 250].find(x)]
-				lab.growing.append({"p": p, "t": 0.0, "dur": 600.0})
-		if frame in [8, 30, 60, 110, 170, 260, 380, 610] or (args.has("gif") and frame % 8 == 0): _snap("grow_%03d" % frame)
-		return frame > 612
+			for spec in [[60, 1, 50, 3.0, 6.0], [165, 0, 78, 6.5, 9.0], [275, 3, 20, 2.0, 5.0]]:
+				var x: int = spec[0]
+				var p: Dictionary = lab.ng.defaults("tree"); p["x"] = x; p["y"] = lab.ng.surface_y(x); p["seed"] = x; p["grow"] = 0.0
+				p["kind"] = spec[1]; p["height"] = spec[2]; p["trunk"] = spec[3]; p["leaf"] = spec[4]
+				lab.growing.append({"p": p, "t": 0.0, "dur": 720.0})
+		if frame in [20, 45, 70, 110, 170, 260, 400, 730] or (args.has("gif") and frame % 8 == 0): _snap("grow_%03d" % frame)
+		return frame > 732
 	if rand > 0:
 		if frame % 6 == 1:
 			seed(1000 + stage)
