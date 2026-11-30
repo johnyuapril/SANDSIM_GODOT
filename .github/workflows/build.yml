@@ -54,10 +54,11 @@ jobs:
       - name: project/bin 갱신
         run: |
           cp arts/* project/bin/
+          for g in games/*/bin; do cp arts/*windows* arts/*linux* "$g"/; done   # 게임 폴더에도 같은 라이브러리
           ls -la project/bin
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add project/bin
+          git add project/bin games/*/bin
           git diff --cached --quiet || (git commit -m "빌드된 라이브러리 갱신 [skip ci]" && git push)
 
   # 휴대폰에 바로 설치하는 APK를 만들어 "latest" 릴리스에 올린다(디버그 서명)

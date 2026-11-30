@@ -14,6 +14,7 @@ namespace sandsim {
 
 #define kindOf M.kindOf
 #define densOf M.densOf
+#define riseOf M.riseOf
 #define gravOf M.gravOf
 #define flowSpdOf M.flowSpdOf
 #define dampOf M.dampOf
@@ -168,6 +169,7 @@ bool World::liqPocket(int b, int bx) {
 
 bool World::canFallInto(int m, int d) {
 	const int kd = kindOf[d];
+	if (riseOf[d] > 0) return false;   // 기포 칸으로는 떨어져 들어가지 않는다(기포는 스스로 정한 빠르기로만 떠오름)
 	if (kd == 0 || kd == 4) return true;
 	if (kd == 2 && densOf[m] > densOf[d] && !(MIXG[m] && MIXG[d])) return rnd() < 0.26;
 	return false;
@@ -454,6 +456,7 @@ void World::stepCell(int x, int y) {
 		return;
 	}
 	if (k == 0) { stepGas(i, x, y, m, K); return; }
+	if (k == 2 && riseOf[m] > 0) { bubbleStep(i, x, y, m); return; }
 	// 가루·액체
 	if (k == 2 && m != LAVA_ID && rnd() < 0.08) {
 		const int r4 = trunc32(rnd() * 3), j = r4 == 0 ? (y + 1 < H ? i + W : -1) : r4 == 1 ? (x > 0 ? i - 1 : -1) : (x + 1 < W ? i + 1 : -1);
@@ -933,6 +936,24 @@ bool World::underSurface(int j) {
 	return true;
 }
 
+// 기포: 위가 다른 액체(또는 기체)면 riseOf 확률로 한 칸 떠오른다. 위가 막혔으면(바위 밑 등) 옆 위·옆 액체로 비켜 가서
+// 갇혀 멈추지 않는다. 가끔 옆으로 흔들린다. 수면 밖 공기와 만나면 반응표가 연기로 바꾼다
+void World::bubbleStep(int i, int x, int y, int m) {
+	wake(x, y);
+	if (life[i] == 0) life[i] = (uint16_t)(1 + trunc32(rnd() * 254.0));   // 기포마다 고정 번호(1~255): 셰이더가 크기·보일지(수 < 1)를 깜빡임 없이 정하게(자리를 바꿔도 따라감)
+	if (y == 0) { setCell(x, y, AIR); return; }
+	if (rnd() >= riseOf[m]) return;
+	const int s0 = rnd() < 0.5 ? -1 : 1;
+	auto open = [&](int t) { return (kindOf[t] == 2 && riseOf[t] == 0) || kindOf[t] == 0; };
+	if (rnd() < 0.2) { const int nx = x + s0; if (nx >= 0 && nx < W && kindOf[mat[i + s0]] == 2 && riseOf[mat[i + s0]] == 0) { swapc(i, i + s0, x, y, nx, y); return; } }
+	if (open(mat[i - W])) { swapc(i, i - W, x, y, x, y - 1); return; }
+	for (int q = 0; q < 4; q++) {
+		const int sd = (q & 1) ? -s0 : s0, dy = q < 2 ? -1 : 0, nx = x + sd, ny = y + dy;
+		if (nx < 0 || nx >= W) continue;
+		const int j = ny * W + nx;
+		if (open(mat[j])) { swapc(i, j, x, y, nx, ny); return; }
+	}
+}
 void World::liquidStep(int i, int x, int y, int m) {
 	if (stickOf[m] > 0) { slimeStep(i, x, y, m); return; }
 	if (ALT_LIQ) { altLiquid(i, x, y, m); return; }
@@ -1148,57 +1169,7 @@ void World::stepBolts() {
 	}
 }
 
-// ---- 튕김(반동) ----
-// 벽 면의 방향은 부딪힌 칸 둘레 5×5에서 막힌 칸들의 반대쪽 평균으로 어림한다
-bool World::bounceOff(Particle &pt, int ix, int iy) {
-	const int j = iy * W + ix, hm = mat[j], pm = pt.m;
-	const int maxB = pt.nbMax >= 0 ? pt.nbMax : BT.maxBounces;
-	if (pt.nb >= maxB) return false;
-	const double sp = std::hypot(pt.vx, pt.vy);
-	if (kindOf[hm] == 2) {   // 액체: 얕고 빠르게 닿을 때만 물수제비
-		if (BT.e[pm] <= 0 || pt.vy <= 0 || sp < BT.skipSpeed || std::abs(pt.vy) > BT.skipSlope * std::abs(pt.vx)) return false;
-		pt.vy = -std::abs(pt.vy) * BT.skipE; pt.vx *= 0.85; pt.nb++; ev("물수제비"); return true;
-	}
-	double e = BT.e[pm] * BT.e[hm], f = (BT.f[pm] + BT.f[hm]) * 0.5;
-	if (burn[j] > 0) { e *= BT.burnE; f *= BT.burnF; }
-	if (stainA[j] > 40) { e *= BT.stainE[stainM[j]]; f *= BT.stainF[stainM[j]]; }
-	if (e <= 0) return false;
-	double nx = 0, ny = 0;
-	for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
-		const int x = ix + dx, y = iy + dy;
-		const bool solid = x < 0 || x >= W || y >= H || (y >= 0 && kindOf[mat[y * W + x]] != 0 && mat[y * W + x] != FIRE);
-		if (solid) { nx -= dx; ny -= dy; }
-	}
-	double nl = std::hypot(nx, ny);
-	if (nl < 1e-6) { if (sp < 1e-6) return false; nx = -pt.vx; ny = -pt.vy; nl = sp; }
-	nx /= nl; ny /= nl;
-	const double vn = pt.vx * nx + pt.vy * ny;
-	if (vn >= 0) return false;   // 이미 벽에서 멀어지는 중
-	double tx = pt.vx - vn * nx, ty = pt.vy - vn * ny;
-	const double tl = std::hypot(tx, ty);
-	if (tl > 1e-9) { const double k = std::max(0.0, 1 - f * (1 + e) * -vn / tl); tx *= k; ty *= k; }   // 쿨롱 마찰: 세게 박을수록 옆으로 덜 미끄러짐
-	const double vx = tx - e * vn * nx, vy = ty - e * vn * ny;
-	if (std::hypot(vx, vy) < BT.minSpeed) return false;
-	pt.vx = vx; pt.vy = vy; pt.nb++; ev("튕김"); return true;
-}
-
-bool World::loadBounce(const std::string &json, std::string &err) {
-	JVal d = parse_json(json, &err); if (!err.empty()) return false;
-	if (d.type != JVal::OBJ) { err = "튕김 표는 { } 이어야 함"; return false; }
-	BounceTune T;
-	auto num = [&](const JVal *o, const char *k, double &out) { if (o) if (const JVal *v = o->get(k)) if (v->type == JVal::NUM) out = v->n; };
-	num(&d, "minSpeed", T.minSpeed); double mb = T.maxBounces; num(&d, "maxBounces", mb); T.maxBounces = (int)mb;
-	if (const JVal *b = d.get("burning")) { num(b, "e", T.burnE); num(b, "f", T.burnF); }
-	if (const JVal *q = d.get("liquidSkip")) { num(q, "slope", T.skipSlope); num(q, "speed", T.skipSpeed); num(q, "e", T.skipE); }
-	if (const JVal *ms = d.get("materials")) for (auto &kv : ms->o) { if (!kv.first.empty() && kv.first[0] == '_') continue; const int m = M.id(kv.first); if (m < 0) { err = "튕김 표에 없는 물질: " + kv.first; return false; } num(&kv.second, "e", T.e[m]); num(&kv.second, "f", T.f[m]); }
-	if (const JVal *ss = d.get("stains")) for (auto &kv : ss->o) { if (!kv.first.empty() && kv.first[0] == '_') continue; const int m = M.id(kv.first); if (m < 0) { err = "튕김 표에 없는 물질: " + kv.first; return false; } num(&kv.second, "e", T.stainE[m]); num(&kv.second, "f", T.stainF[m]); }
-	T.on = true; BT = T; return true;
-}
-
-void World::shoot(double x, double y, double vx, double vy, int m, int maxBounces, int burnT) {
-	if (m < 0 || m >= M.N || (int)particles.size() >= 6000 * RES * RES) return;
-	Particle p{ x, y, vx, vy, m, burnT, -1 }; p.nbMax = maxBounces; particles.push_back(p);
-}
+// 튕김(반동)·쏜 알갱이: bounce.cpp
 
 void World::updateParticles() {
 	for (int n = (int)particles.size() - 1; n >= 0; n--) {
@@ -1397,8 +1368,10 @@ std::vector<int> World::counts() const {
 	for (int i = 0; i < S; i++) c[mat[i]]++;
 	return c;
 }
-void World::render(uint8_t *data) {
-	for (int i = 0, p = 0; i < S; i++, p += 4) {
+void World::render(uint8_t *data) { renderRegion(data, 0, 0, W, H); }
+// 화면에 보이는 부분만 그린다(큰 맵에서 빠르게). 전체를 그리면 render()와 같은 순서·같은 난수 사용
+void World::renderRegion(uint8_t *data, int rx, int ry, int rw, int rh) {
+	for (int yy = ry; yy < ry + rh; yy++) for (int xx = rx, i = yy * W + rx, p = (yy - ry) * rw * 4; xx < rx + rw; xx++, i++, p += 4) {
 		const int m = mat[i]; const auto &col = M.color[m];
 		double r = col[0], g = col[1], b = col[2];
 		if (m == FIRE) { const double t = rnd(); r = 255; g = 90 + t * 140; b = 20 + t * 40; }
@@ -1409,11 +1382,11 @@ void World::render(uint8_t *data) {
 		data[p] = cl(r); data[p + 1] = cl(g); data[p + 2] = cl(b); data[p + 3] = 255;
 	}
 	for (auto &pt : particles) {
-		const int x = trunc32(pt.x), y = trunc32(pt.y); if (x < 0 || y < 0 || x >= W || y >= H) continue;
-		const int p = (y * W + x) * 4; const auto &col = M.color[pt.m];
+		const int x = trunc32(pt.x), y = trunc32(pt.y); if (x < rx || y < ry || x >= rx + rw || y >= ry + rh) continue;
+		const int p = ((y - ry) * rw + x - rx) * 4; const auto &col = M.color[pt.m];
 		data[p] = (uint8_t)std::min(255, col[0] + 60); data[p + 1] = (uint8_t)std::min(255, col[1] + 60); data[p + 2] = (uint8_t)std::min(255, col[2] + 60);
 	}
-	auto put = [&](int x, int y, int r, int g, int b) { if (x < 0 || y < 0 || x >= W || y >= H) return; const int p = (y * W + x) * 4; data[p] = (uint8_t)r; data[p + 1] = (uint8_t)g; data[p + 2] = (uint8_t)b; };
+	auto put = [&](int x, int y, int r, int g, int b) { if (x < rx || y < ry || x >= rx + rw || y >= ry + rh) return; const int p = ((y - ry) * rw + x - rx) * 4; data[p] = (uint8_t)r; data[p + 1] = (uint8_t)g; data[p + 2] = (uint8_t)b; };
 	for (size_t q = 0; q + 1 < boltFx.size(); q += 2) { const int j = boltFx[q]; put(j % W, j / W, 200, 230, 255); }   // 전기 줄기
 	for (auto &bm : beams) {   // 광선
 		const Weapon &w = weapons[bm.w]; const double L = std::hypot(bm.x1 - bm.x0, bm.y1 - bm.y0);

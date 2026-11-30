@@ -13,7 +13,7 @@
   {"id":"smoke","name":"연기","kind":"gas","dens":0.6,"color":[150,146,142],"life":[320,560],"gas":{"diffuse":0,"fade":0.15,"lateral":0.25,"split":0}},
   {"id":"ice","name":"얼음","kind":"static","dens":3.6,"color":[168,218,246],"dur":4,"loose":"iceshard","heatTo":"water","heatP":0.12,"crack":0.35,"grip":0.25},
   {"id":"iceshard","name":"얼음조각","kind":"powder","dens":3.6,"color":[208,236,252],"dur":1,"heatTo":"water","heatP":0.18,"grip":0.4},
-  {"id":"wood","name":"나무","kind":"static","dens":6,"color":[122,82,42],"dur":3,"loose":"air","tags":["corrode"],"burn":{"ignite":0.6,"hp":[60,110],"to":"air","smoke":0.35}},
+  {"id":"wood","name":"나무","kind":"static","dens":6,"span":28,"color":[122,82,42],"dur":3,"loose":"air","tags":["corrode"],"burn":{"ignite":0.6,"hp":[60,110],"to":"air","smoke":0.35}},
   {"id":"gunpowder","name":"화약","kind":"powder","dens":6,"color":[84,76,74],"dur":1,"burn":{"ignite":0.95,"hp":[2,4],"to":"air","explode":{"r":6,"p":5}}},
   {"id":"poison","name":"독","kind":"liquid","dens":3.5,"color":[150,70,200],"flow":4,"heatTo":"toxgas","heatP":0.08,"grav":0.9,"coh":0.3,"tens":0.35,"visc":0.15},
   {"id":"toxgas","name":"독 연기","kind":"gas","dens":1.4,"color":[118,150,58],"life":[1200,1800],"burn":{"ignite":0.5,"hp":[4,8],"to":"air","minConc":150,"sweep":2},"gas":{"diffuse":0.025,"fade":0.03}},

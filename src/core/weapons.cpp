@@ -54,6 +54,26 @@ bool World::projSolid(int x, int y) {
 	return k == 3 || k == 1;
 }
 
+// 몸(반지름 r)과 겹치는 막힌 칸이 있나. 있으면 nx, ny = 벽에서 몸 쪽(밖)으로 향하는 방향(겹친 깊이로 가중),
+// hx, hy = 몸 가운데에 가장 가까운 막힌 칸. 가운데가 칸 속에 박혀 방향을 못 정하면 nx = ny = 0
+bool World::projOverlap(double x, double y, double r, double &nx, double &ny, int &hx, int &hy) {
+	const double rr = std::max(0.45, r * 0.9);
+	nx = 0; ny = 0; hx = -1; hy = -1; bool hit = false; double best = 1e9;
+	const int x0 = (int)std::floor(x - rr), x1 = (int)std::floor(x + rr), y0 = (int)std::floor(y - rr), y1 = (int)std::floor(y + rr);
+	for (int cy = y0; cy <= y1; cy++) for (int cx = x0; cx <= x1; cx++) {
+		if (!projSolid(cx, cy)) continue;
+		const double px = std::min(std::max(x, (double)cx), cx + 1.0), py = std::min(std::max(y, (double)cy), cy + 1.0);
+		const double dx = x - px, dy = y - py, d = std::hypot(dx, dy);
+		if (d >= rr) continue;
+		hit = true;
+		if (d < best) { best = d; hx = cx; hy = cy; }
+		if (d > 1e-6) { const double w = rr - d; nx += dx / d * w; ny += dy / d * w; }
+	}
+	const double l = std::hypot(nx, ny);
+	if (l > 1e-6) { nx /= l; ny /= l; } else { nx = 0; ny = 0; }
+	return hit;
+}
+
 double World::wallE(int j) {
 	const int m = mat[j]; double e = BT.e[m] > 0 ? BT.e[m] : (M.kindOf[m] == 3 ? 0.3 : 0.08);
 	if (burn[j] > 0) e *= BT.burnE;
@@ -135,6 +155,7 @@ void World::beam(int wi, double x, double y, double dx, double dy, double power)
 
 void World::updateProjs() {
 	const double G = 0.12 / RES;
+	const double REST_VN = 0.35;   // 벽 쪽 속도가 이보다 작으면 튕김이 아니라 닿아 있음(중력 한 프레임 0.12의 약 3배)
 	for (int n = (int)projs.size() - 1; n >= 0; n--) {
 		Proj &p = projs[n]; const Weapon &w = weapons[p.w];
 		bool dead = false, boom = false;
@@ -146,18 +167,22 @@ void World::updateProjs() {
 		} else if (!dead) {
 			p.vy += G * w.grav;
 			if (w.drag > 0) { p.vx *= 1 - w.drag; p.vy *= 1 - w.drag; }
+			// 끼임 풀기: 지금 자리에서 이미 벽과 겹쳐 있으면(벽이 새로 생겼거나 거친 면에 파묻힘) 밖으로 밀어낸다. 튕김 수는 안 줄임
+			if (w.dig < 0) for (int k = 0; k < 4; k++) {
+				double ox, oy; int ex, ey;
+				if (!projOverlap(p.x, p.y, p.r, ox, oy, ex, ey)) break;
+				if (ox == 0 && oy == 0 && !surfaceNormal(ex, ey, p.vx, p.vy, ox, oy)) break;
+				p.x += ox * 0.35; p.y += oy * 0.35;
+				const double vn = p.vx * ox + p.vy * oy; if (vn < 0) { p.vx -= vn * ox; p.vy -= vn * oy; }
+			}
 			const double sp = std::hypot(p.vx, p.vy);
 			const int steps = std::max(1, (int)std::ceil(sp / 0.5));
 			for (int s = 0; s < steps && !dead && !p.stuck; s++) {
 				const double nx = p.x + p.vx / steps, ny = p.y + p.vy / steps;
-				// 몸 둘레(반지름 r)의 칸 중 막힌 곳을 찾음
-				int hx = -1, hy = -1;
+				// 몸(반지름 r)과 겹치는 막힌 칸을 찾음
+				int hx = -1, hy = -1; double onx = 0, ony = 0;
 				const int cx = (int)std::floor(nx), cy = (int)std::floor(ny);
-				if (projSolid(cx, cy)) { hx = cx; hy = cy; }
-				else if (p.r >= 1) {
-					for (int q = 0; q < 8 && hx < 0; q++) { const double a = q * M_PI / 4; const int qx = (int)std::floor(nx + std::cos(a) * p.r * 0.9), qy = (int)std::floor(ny + std::sin(a) * p.r * 0.9); if (projSolid(qx, qy)) { hx = qx; hy = qy; } }
-				}
-				if (hx < 0) {
+				if (!projOverlap(nx, ny, p.r, onx, ony, hx, hy)) {
 					p.x = nx; p.y = ny;
 					if (cy >= 0 && cy < H && cx >= 0 && cx < W) {
 						const int j = cy * W + cx;
@@ -173,7 +198,12 @@ void World::updateProjs() {
 					if (--p.bounces < 0) dead = true; break;
 				}
 				const int j = hy * W + hx, m = mat[j];
-				if (hookProjHit) hookProjHit(hx, hy, p.vx, p.vy, w.damage);
+				// 벽 면 방향: 큰 탄은 몸과 겹친 칸들로, 작은 탄(또는 못 정했을 때)은 맞은 칸 둘레 5×5로
+				double nxn = onx, nyn = ony;
+				if (p.r < 1 || (nxn == 0 && nyn == 0)) surfaceNormal(hx, hy, p.vx, p.vy, nxn, nyn);
+				const double vn = p.vx * nxn + p.vy * nyn, v = std::hypot(p.vx, p.vy);
+				if (vn >= 0) { p.x += nxn * 0.2; p.y += nyn * 0.2; continue; }   // 벽에서 멀어지는 중: 밖으로 조금 밀고 계속
+				if (hookProjHit && -vn > REST_VN) hookProjHit(hx, hy, p.vx, p.vy, w.damage);   // 놓여 있는 탄은 매 프레임 때리지 않음
 				if (w.explodeOnHit) { dead = true; boom = true; break; }
 				if (w.splatR > 0 && w.mat >= 0) {   // 끈끈이: 바르고 사라짐
 					const int R = (int)std::ceil(w.splatR * std::max(1.0, p.r)), bx = (int)std::floor(p.x), by = (int)std::floor(p.y);
@@ -198,25 +228,26 @@ void World::updateProjs() {
 					if (std::hypot(p.vx, p.vy) < 0.3) dead = true;
 					continue;
 				}
-				double nxn, nyn; surfaceNormal(hx, hy, p.vx, p.vy, nxn, nyn);
-				const double vn = p.vx * nxn + p.vy * nyn, v = std::hypot(p.vx, p.vy);
 				const double angle = v > 1e-9 ? std::asin(std::min(1.0, std::abs(vn) / v)) * 180 / M_PI : 90;   // 벽 면과 이루는 각
-				if (w.stickDur >= 0 && M.kindOf[m] == 3 && M.durOf[m] <= w.stickDur && angle > 20) {   // 무른 벽에 박힘
+				if (w.stickDur >= 0 && M.kindOf[m] == 3 && M.durOf[m] <= w.stickDur && angle > 20 && -vn > REST_VN) {   // 무른 벽에 박힘
 					p.stuck = true; p.life = std::min(p.life, w.stuckLife); p.vx = (hx + 0.5 - p.x) * 0.9; p.vy = (hy + 0.5 - p.y) * 0.9; ev("박힘"); break;
-				}
-				if (vn >= 0) { p.x -= nxn * 0.2; p.y -= nyn * 0.2; continue; }
-				if (angle > w.ricochet || p.bounces <= 0) {   // 너무 수직으로 맞았거나 튕길 횟수가 다함: 멈춤
-					if (w.explodeR > 0 || w.zapOnEnd) boom = true;
-					if (w.shape == 2 || w.shape == 1) { p.stuck = true; p.life = std::min(p.life, 120); p.vx = 0; p.vy = 0; break; }
-					dead = true; break;
 				}
 				const double e = std::min(0.98, w.e * wallE(j)), f = (w.f + wallF(j)) * 0.5;   // 무기 탄성 × 벽 탄성(재질·상태)
 				double tx = p.vx - vn * nxn, ty = p.vy - vn * nyn; const double tl = std::hypot(tx, ty);
+				if (-vn <= REST_VN && p.bounces > 0) {   // 살짝 닿음(굴러가거나 놓여 있음): 튕김으로 세지 않고 벽 쪽 속도만 없앤다
+					const double kf = tl > 1e-9 ? std::max(0.0, 1 - f * 0.15 * -vn / tl) : 0; p.vx = tx * kf; p.vy = ty * kf;
+					if (std::hypot(p.vx, p.vy) < 0.02) { p.stuck = true; p.vx = -nxn * (p.r * 0.9 + 0.6); p.vy = -nyn * (p.r * 0.9 + 0.6); p.life = std::min(p.life, 200); }   // 멈춤(벽 쪽을 가리켜 둠: 받친 칸이 사라지면 다시 떨어짐)
+					break;
+				}
+				if (angle > w.ricochet || p.bounces <= 0) {   // 너무 수직으로 맞았거나 튕길 횟수가 다함: 멈춤
+					if (w.explodeR > 0 || w.zapOnEnd) boom = true;
+					if (w.shape == 2 || w.shape == 1) { p.stuck = true; p.life = std::min(p.life, 120); p.vx = -nxn * (p.r * 0.9 + 0.6); p.vy = -nyn * (p.r * 0.9 + 0.6); break; }
+					dead = true; break;
+				}
 				if (tl > 1e-9) { const double kf = std::max(0.0, 1 - f * (1 + e) * -vn / tl); tx *= kf; ty *= kf; }
 				p.vx = tx - e * vn * nxn; p.vy = ty - e * vn * nyn; p.bounces--;
 				p.x += nxn * 0.3; p.y += nyn * 0.3;
 				ev("도탄");
-				if (std::hypot(p.vx, p.vy) < 0.25) { p.stuck = true; p.vx = 0; p.vy = 0; p.life = std::min(p.life, 200); }   // 다 튀고 멈춤
 				break;
 			}
 		}

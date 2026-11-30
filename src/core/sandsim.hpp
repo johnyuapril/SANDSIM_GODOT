@@ -30,6 +30,8 @@ struct MatTable {
 	std::vector<std::vector<std::string>> tags;
 	std::vector<std::array<int, 3>> color;
 	uint8_t kindOf[MAXM]; float densOf[MAXM]; uint8_t flowOf[MAXM]; float gravOf[MAXM], flowSpdOf[MAXM], dampOf[MAXM], spreadOf[MAXM];
+	float riseOf[MAXM];   // 0보다 크면 기포: 액체 속에서 이 확률(프레임당)로 한 칸씩 떠오르고, 다른 액체가 이 칸으로 떨어져 들어오지 않음
+	float spanOf[MAXM];   // 고정 물질이 옆으로 혼자 버티는 거리(칸). 0 = 받침(땅·바위처럼 무너지지 않음)
 	float cohOf[MAXM], tensOf[MAXM], viscOf[MAXM], stickOf[MAXM], gripOf[MAXM], slideOf[MAXM], crackOf[MAXM];
 	uint8_t needsO2[MAXM], durOf[MAXM], conductOf[MAXM], hotOf[MAXM], fireTOf[MAXM];
 	int16_t looseOf[MAXM], heatToOf[MAXM], coolToOf[MAXM], burnToOf[MAXM], expireToOf[MAXM];
@@ -114,6 +116,7 @@ public:
 	void wakeAll() { markRect(0, 0, W - 1, H - 1); }
 	void reseed(uint32_t s) { seed = s ? s : 1; }
 	void render(uint8_t *rgba) ; // W*H*4 바이트
+	void renderRegion(uint8_t *rgba, int rx, int ry, int rw, int rh);   // rw*rh*4 바이트, 칸 (rx,ry)부터
 	bool shatterSmall(const std::vector<int> &comp);
 	std::vector<int> counts() const;
 
@@ -212,9 +215,11 @@ private:
 	void updateProjs();
 	void beam(int w, double x, double y, double dx, double dy, double power);
 	bool projSolid(int x, int y);
+	bool projOverlap(double x, double y, double r, double &nx, double &ny, int &hx, int &hy);
 	void altFire(int i, int x, int y, int m);
 	void altLiquid(int i, int x, int y, int m);
 	void liquidStep(int i, int x, int y, int m);
+	void bubbleStep(int i, int x, int y, int m);
 	void levelScan(int &ci, int &cx, int cy, double &h, bool &moved, int m, double fl, bool &died);
 	void updateParticles();
 	void updateVel();

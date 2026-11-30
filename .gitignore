@@ -6,3 +6,10 @@ godot-cpp
 project/.godot/
 project/tests/dbg*.gd
 build/
+godot-cpp/
+games/*/.godot/
+
+# 반동 실험장이 사용자 PC에 저장하는 값(저장소에 넣지 않음)
+project/sandsim/data/weapons_lab.json
+project/sandsim/data/bounce_lab.json
+project/sandsim/data/bounce_walls_lab.json

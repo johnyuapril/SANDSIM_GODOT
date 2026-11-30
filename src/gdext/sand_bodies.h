@@ -82,6 +82,9 @@ private:
 	struct Floater { std::vector<int> cells; };
 	std::vector<Floater> floaters;
 	std::vector<uint32_t> visit, anch; uint32_t visitId = 0;
+	std::vector<uint32_t> visit2; uint32_t visit2Id = 0;
+	double breakStrength = 30.0;   // 버팀 배율(30 = 물질 표의 span 그대로). 0이면 무게로 부러지지 않음
+	void weightBreak(const std::vector<int> &seeds);
 	std::vector<int> tmp; std::vector<uint8_t> lostG;
 
 	Vector2 g(double cx, double cy) const { return origin + Vector2((real_t)(cx * cellPx), (real_t)(cy * cellPx)); }

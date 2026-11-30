@@ -1,7 +1,12 @@
+#include <tuple>
+#include <queue>
+#include <unordered_map>
+#include <unordered_set>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
 #include <unordered_map>
+#include <unordered_set>
 #include "sand_bodies.h"
 #include <algorithm>
 #include <cstdlib>
@@ -29,7 +34,7 @@ SandBodies::SandBodies(World *w, double phys_px) : S(w) {
 	PS()->area_set_param(space, PhysicsServer2D::AREA_PARAM_ANGULAR_DAMP, 0.0);
 	TW = (W + TS - 1) / TS; TH = (H + TS - 1) / TS;
 	tiles.assign(TW * TH, RID()); tileShapes.assign(TW * TH, {}); tileBuilt.assign(TW * TH, 0);
-	owner.assign(S->S, 0); visit.assign(S->S, 0); anch.assign(S->S, 0); tmp.assign(1 << 16, 0); lostG.assign(1 << 16, 0);
+	owner.assign(S->S, 0); visit.assign(S->S, 0); anch.assign(S->S, 0); visit2.assign(S->S, 0); tmp.assign(1 << 16, 0); lostG.assign(1 << 16, 0);
 	gravScale = 1;
 	for (int i = 0; i < 256; i++) { RD[i] = 2; FR[i] = 0.7f; RS[i] = 0.05f; FD[i] = 0; DRAG[i] = 0; }
 	auto setP = [&](const char *id, float d, float f, float r) { int k = MID(id); if (k >= 0) { RD[k] = d; FR[k] = f; RS[k] = r; } };
@@ -431,6 +436,16 @@ void SandBodies::reshape(SBody *B) {
 }
 void SandBodies::shatterCheck(SBody *B) {
 	if (!byId.count(B->id) || B->kind == "barrel" || B->n >= B->n0 * 0.3 || B->n > 400 * RES * RES) return;
+	// 가루가 남지 않는 물질(나무처럼 부서지면 공기)로 된 덩어리는 가루로 바꾸면 통째로 '뿅' 사라진다.
+	// 그런 덩어리는 멈춰 있으면 그 자리에 굳혀(타는 칸은 계속 타며 줄어듦) 남기고, 움직이는 중이면 그대로 둔다
+	{
+		int none = 0, tot = 0;
+		for (uint8_t m : B->m) { if (m == EMPTY) continue; tot++; if (S->M.kindOf[m] == 3 && (S->M.looseOf[m] < 0 || S->M.looseOf[m] == S->AIR)) none++; }
+		if (tot && none * 2 > tot) {
+			if (B->still > 20 && restsOnTerrain(*B)) freezeBody(B);
+			return;
+		}
+	}
 	std::vector<std::array<double, 3>> l;
 	for (size_t gg = 0; gg < B->m.size(); gg++) if (B->m[gg] != EMPTY) { double x, y; worldOf(*B, (int)gg % B->gw, (int)gg / B->gw, x, y); l.push_back({ x, y, (double)B->m[gg] }); }
 	toDust(l, B->vx * SC / 60, B->vy * SC / 60); removeBody(B); stats["shattered"]++;
@@ -492,12 +507,12 @@ void SandBodies::fluidForces(SBody &B) {
 
 void SandBodies::hit(int x, int y, double vx, double vy, double dmg) {
 	if (x < 0 || y < 0 || x >= W || y >= H) return;
-	SBody *B = bodyAt(x, y); if (!B) return;
+	SBody *B = bodyAtGeom(x, y); if (!B) return;   // 틱 사이(덩어리가 지워진 때)에 GDScript에서 불러도 맞게 모양으로 찾음
 	double L = std::hypot(vx, vy); if (!L) L = 1; const double J = 0.03 * std::max(2.0, dmg);
 	applyImpulse(*B, vx / L * J, vy / L * J, x + 0.5, y + 0.5);
 	if (B->hasBoom && B->boom.fuse < 0) { B->boom.hp -= dmg; if (B->boom.hp <= 0) B->boom.fuse = 2; }
 }
-void SandBodies::press(double x, double y, double kg) { SBody *B = bodyAt((int)x, (int)y); if (!B) return; applyForce(*B, 0, kg * GRAV, x + 0.5, y + 0.5); wakeBody(*B); }
+void SandBodies::press(double x, double y, double kg) { SBody *B = bodyAtGeom((int)x, (int)y); if (!B) return; applyForce(*B, 0, kg * GRAV, x + 0.5, y + 0.5); wakeBody(*B); }
 SBody *SandBodies::bodyAtGeom(int x, int y, int *matOut) {
 	if (SBody *B = bodyAt(x, y)) { if (matOut) *matOut = S->mat[y * W + x]; return B; }
 	for (SBody *B : bodies) {
@@ -699,7 +714,121 @@ void SandBodies::collapse() {
 				if (anchored) break;
 			}
 			if (anchored) { for (int j : comp) anch[j] = visitId; for (int j : stack) anch[j] = visitId; }
-			else if ((int)comp.size() >= RES * RES) { if (!S->shatterSmall(comp)) fromCells(comp); }
+			else if ((int)comp.size() >= RES * RES) {
+				// 새 덩어리는 바로 찍어 둔다: 안 찍으면 이번 틱 그림(물질 그림 포함)에서 그 자리가 한 프레임 비어서
+				// 나무·횃불이 통째로 사라졌다 나타나고, 그 빈자리에 불꽃이 번쩍 솟는다
+				if (!S->shatterSmall(comp)) { SBody *nb = fromCells(comp); if (nb) stamp(*nb, false); }
+			}
+		}
+	}
+	weightBreak(seeds);
+}
+
+// ---- 무게로 부러짐: 버팀 거리(span)가 있는 물질(나무 등)은 받침에서 옆으로 멀어질수록 버팀이 줄어 0이 되면 떨어진다 ----
+// 받침 = span이 없는 고정 물질(땅·바위)이나 맵 끝. 아래에 받친 칸은 그대로 이어받고, 옆·위(매달림)로 갈 때마다 깎인다.
+// 두꺼운(위아래로 이어진) 부분은 덜 깎이고, 타는 칸은 많이 깎인다 → 타서 가늘어진 가지는 무게를 못 견디고 부러진다
+void SandBodies::weightBreak(const std::vector<int> &seeds) {
+	if (breakStrength <= 0.0) return;
+	visit2Id++;
+	const int LIMIT = 12000 * RES * RES;   // 이보다 큰 덩어리(지형급)는 보지 않음
+	auto st = [&](int x, int y) { if (x < 0 || y < 0 || x >= W || y >= H) return false; const int i = y * W + x; return S->M.kindOf[S->mat[i]] == 3 && !owner[i]; };
+	const double sk = breakStrength / 30.0;
+	auto spanAt = [&](int i) { return (double)S->M.spanOf[S->mat[i]] * sk; };
+	const int ds[4] = { -1, 1, -W, W };
+	int done = 0;
+	std::unordered_set<int> seen;
+	for (int i0 : seeds) {
+		const int sx = i0 % W, sy = i0 / W;
+		for (int oy = -1; oy <= 1; oy++) for (int ox = -1; ox <= 1; ox++) {
+			const int x0 = sx + ox, y0 = sy + oy;
+			if (!st(x0, y0)) continue;
+			const int j0 = y0 * W + x0;
+			if (seen.count(j0) || spanAt(j0) <= 0) continue;
+			// 1) 버팀 거리가 있는 칸 덩어리 모으기. 닿는 받침 칸·맵 끝을 시작 버팀으로
+			const uint32_t cid = ++visit2Id;
+			std::vector<int> stack{ j0 }, comp; visit2[j0] = cid;
+			bool big = false;
+			std::priority_queue<std::pair<double, int>> pq;
+			while (!stack.empty()) {
+				const int j = stack.back(); stack.pop_back(); comp.push_back(j);
+				if ((int)comp.size() > LIMIT) { big = true; break; }
+				const int x = j % W, y = j / W;
+				if (x <= 1 || x >= W - 2 || y <= 1 || y >= H - 2) pq.push({ spanAt(j) * RES, j });
+				for (int dd : ds) {
+					const int kx = x + (dd == -1 ? -1 : dd == 1 ? 1 : 0), ky = y + (dd == -W ? -1 : dd == W ? 1 : 0);
+					if (!st(kx, ky)) continue;
+					const int k = ky * W + kx;
+					if (spanAt(k) <= 0) { pq.push({ spanAt(j) * RES, j }); continue; }   // 받침에 붙은 칸
+					if (visit2[k] == cid) continue;
+					visit2[k] = cid; stack.push_back(k);
+				}
+			}
+			for (int j : comp) seen.insert(j);
+			if (big) { for (int j : stack) seen.insert(j); continue; }
+			// 2) 버팀 퍼뜨리기(큰 값부터): 아래 받침은 그대로, 옆·위는 깎임. 칸마다 누구에게 기대는지(부모) 기록
+			std::unordered_map<int, int> li; li.reserve(comp.size() * 2);
+			for (int q = 0; q < (int)comp.size(); q++) li[comp[q]] = q;
+			const int nC = (int)comp.size();
+			std::vector<double> r(nC, -1.0); std::vector<int> par(nC, -1), order; std::vector<uint8_t> side(nC, 0);
+			order.reserve(nC);
+			{
+				std::priority_queue<std::tuple<double, int, int, int>> q2;
+				while (!pq.empty()) { q2.push({ pq.top().first, li[pq.top().second], -1, 0 }); pq.pop(); }
+				while (!q2.empty()) {
+					auto [v, a, p, sd] = q2.top(); q2.pop();
+					if (r[a] >= 0) continue;
+					r[a] = v; par[a] = p; side[a] = (uint8_t)sd; order.push_back(a);
+					const int j = comp[a], x = j % W, y = j / W;
+					for (int dd : ds) {
+						const int kx = x + (dd == -1 ? -1 : dd == 1 ? 1 : 0), ky = y + (dd == -W ? -1 : dd == W ? 1 : 0);
+						if (!st(kx, ky)) continue;
+						const int k = ky * W + kx; if (spanAt(k) <= 0 || visit2[k] != cid) continue;
+						const int b2 = li[k]; if (r[b2] >= 0) continue;
+						double nv; int sd2 = 0;
+						if (dd == -W) nv = v;   // k가 j 위에 얹힘: 아래에서 받침
+						else {
+							int th = 1; for (int q = 1; q <= 3 && st(kx, ky - q); q++) th++; for (int q = 1; q <= 3 && st(kx, ky + q); q++) th++;
+							double cost = 1.0 / (1.0 + 0.6 * (th - 1));                 // 두꺼울수록 덜 깎임
+							if (dd == W) cost *= 1.5;                                    // 매달림
+							if (S->burn[k] > 0 || S->burn[j] > 0) cost += 1.5;   // 타는 칸은 약하다
+							nv = std::min(v - cost, spanAt(k) * RES); sd2 = 1;
+						}
+						if (nv <= 0) continue;
+						q2.push({ nv, b2, a, sd2 });
+					}
+				}
+			}
+			// 3) 무게: 칸마다 자기에게 기댄 칸들의 무게를 모은다(받침에서 먼 칸부터). 옆·매달림으로 기댄 이음새가
+			//    그 무게를 못 견디면(두께² × 단단함) 거기서 끊긴다 → 굵은 나뭇잎 덩어리가 가는 가지 끝에 매달려 있지 못한다
+			std::vector<double> load(nC, 0.0); std::vector<uint8_t> fail(nC, 0);
+			const double rr = (double)RES * RES;
+			for (int q = (int)order.size() - 1; q >= 0; q--) {
+				const int a = order[q]; const int j = comp[a];
+				load[a] += S->M.densOf[S->mat[j]] / 6.0 / rr;
+				if (side[a]) {
+					const int x = j % W, y = j / W;
+					int th = 1; for (int t2 = 1; t2 <= 3 && st(x, y - t2); t2++) th++; for (int t2 = 1; t2 <= 3 && st(x, y + t2); t2++) th++;
+					const double tr = th / (double)RES;
+					double cap = breakStrength * 0.4 * tr * tr * (1.0 + 0.25 * S->M.durOf[S->mat[j]]);
+					if (S->burn[j] > 0) cap *= 0.3;
+					if (load[a] > cap) { fail[a] = 1; continue; }   // 끊김: 무게를 부모에게 넘기지 않음
+				}
+				if (par[a] >= 0) load[par[a]] += load[a];
+			}
+			for (int a : order) if (!fail[a] && par[a] >= 0 && fail[par[a]]) fail[a] = 1;
+			// 4) 버팀이 닿지 않았거나 끊긴 칸들을 이어진 덩어리로 묶어 떨어뜨린다
+			const uint32_t lose = ++visit2Id;
+			for (int a = 0; a < nC; a++) if (r[a] < 0 || fail[a]) visit2[comp[a]] = lose;
+			++visit2Id;
+			for (int j : comp) {
+				if (visit2[j] != lose) continue;
+				std::vector<int> st2{ j }, piece; visit2[j] = visit2Id;
+				while (!st2.empty()) { const int a = st2.back(); st2.pop_back(); piece.push_back(a); for (int dd : ds) { const int k = a + dd; if (k >= 0 && k < S->S && visit2[k] == lose) { visit2[k] = visit2Id; st2.push_back(k); } } }
+				if ((int)piece.size() < RES * RES * 2) continue;
+				if (!S->shatterSmall(piece)) { SBody *nb = fromCells(piece); if (nb) stamp(*nb, false); }
+				stats["weightBreak"]++;
+				if (++done >= 4) return;
+			}
 		}
 	}
 }
