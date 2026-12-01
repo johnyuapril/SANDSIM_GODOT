@@ -24,6 +24,16 @@ func _snap(name: String) -> void:
 func _process(_d: float) -> bool:
 	frame += 1
 	var rand := int(args.get("rand", "0"))
+	if args.has("forest"):
+		if frame == 3:
+			var it: Array = [lab._item("ground", {"seed": 4, "amp": 3, "base": 0.86})]
+			var xs := [22, 62, 100, 140, 182, 222, 262, 300]
+			for i in xs.size():
+				it.append(lab._item("tree", {"x": xs[i], "seed": int(args.get("forest")) * 100 + i, "height": 46}))
+			lab.items = it
+			lab.rebuild()
+		if frame == 6: _snap("forest"); return true
+		return false
 	if args.has("solo"):
 		if frame == 3:
 			lab.items = [lab._item("ground", {"seed": 4, "amp": 3, "base": 0.8}),

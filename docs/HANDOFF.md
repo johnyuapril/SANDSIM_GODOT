@@ -91,6 +91,7 @@ xvfb-run -a -s "-screen 0 1700x900x24" <godot 4.5.1 linux> --path . --rendering-
 
 ## 7. 변경 기록 (최신이 위, 한 줄씩)
 
+- 2026-12-01 (xntvoo) 활엽수·덤불을 수관 덩어리 나무(`genCrownTree`)로 새로 그림: 수관 모양 4가지(둥근 돔·우산·길쭉한 달걀·여러 덩이) 중 씨앗으로 고르고 키·폭·줄기 높이도 씨앗마다 달라짐(새 값 `vary` 0~1, 0이면 매번 같은 모양). 둥근 잎 덩어리를 아래→위로 쌓고 왼쪽 위 빛·가장자리 그늘·잎결 점. 자라기: 떡잎 → 큰 잎 몇 장 → 덩어리가 하나씩 부풀며 수관 완성. 침엽수·죽은 나무는 예전 방식. 4개 bin 재빌드.
 - 2026-11-30 (xntvoo) 나무 자라기를 사용자 참고 영상처럼: 떡잎·새순(0~0.08) → 나무 전체 크기 S가 커지며(0.14→1) 가지가 차례로 돋고 굵어짐, 줄기 색 초록 새순→밝은 껍질→짙은 껍질, 어릴 땐 큰 잎 드문드문→빽빽한 수관. 모양이 매번 바뀌므로 `last_cells()`로 그린 칸을 받아 다음 번 전에 `erase_cells(칸, 밑동 y)`로 지우고 다시 그림. 4개 bin 재빌드.
 - 2026-11-30 (xntvoo) 자연물 그림 다듬기: 잎·줄기·풀·바위에 밝기 단계 물질(leaf_hi/lt/leaf/dk/sh, bark_lt/dk, grass_lt/dk, rock_lt — `naturegen/nature_materials.json`). 나무는 잎 한 장(작은 잎 모양) 단위로 가지를 따라 돋고, 뭉치 구·수관 전체의 빛(왼쪽 위)과 주름 그늘로 5단계 색. 자라기: 새싹(떡잎) → 줄기 → 가지가 차례로 돋고 굵어짐 → 잎이 한 장씩, 막 돋은 잎은 연두. 생성 칸은 무작위 얼룩 없이 shade 128. 4개 bin 재빌드.
 - 2026-11-30 (브랜치 `claude/project-thread-xntvoo`, 반동 브랜치 위에) 자연물 생성기 추가: C++ `src/core/naturegen.cpp` + Godot 클래스 `NatureGen`(`src/gdext/nature_gen.cpp`, register_types에 등록). 바닥·절벽·바위·나무(활엽·침엽·죽은·덤불, grow로 자라기)·물(웅덩이 자동 채움). 새 물질 5개는 `project/naturegen/nature_materials.json`에 두고 `nature_mats.gd`가 user://에 합친 표를 만든다(materials_lab.json은 안 고침). 실험장 `project/nature_lab.tscn`(사용자 PC `D:\Game-Dev\nature_lab`), 시험 `tools/nature_test.gd`, 찍기 `tools/nature_shot.gd`. 4개 bin 재빌드.

@@ -81,6 +81,7 @@ const std::vector<KindDef> &kinds() {
 			{"leafy", "잎 빽빽함", 0, 1, 0.01, 0.75, nullptr},
 			{"roots", "뿌리 수", 0, 8, 1, 3, nullptr},
 			{"grow", "자란 정도 (0~1)", 0, 1, 0.01, 1, nullptr},
+			{"vary", "씨앗마다 모양·크기 변화 (0 = 똑같이)", 0, 1, 0.01, 0.6, nullptr},
 			{"seed", "씨앗", 0, 99999, 1, 4, nullptr},
 		}},
 		{"water", "물", {
@@ -361,6 +362,225 @@ static const int LEAF_SHAPES[][8][3] = {
 	{{1, 0, 1}, {0, 1, 1}, {1, 1, 0}, {2, 1, 0}, {1, 2, 0}, {2, 2, -1}, {1, 3, -1}, {9, 9, 0}},  // 어린 잎: 늘어진
 };
 
+// ---- 활엽수·덤불: 정해진 수관 윤곽 안에 둥근 잎 뭉치를 쌓는 방식 ----
+// 씨앗(vary 만큼)으로 키·굵기·기울기·수관 모양(둥근 돔 / 넓은 우산 / 길쭉한 타원 / 여러 덩어리)이 달라진다.
+// 뭉치마다 구(球)처럼 빛(왼쪽 위)·그늘 띠를 칠하고, 아래쪽 뭉치부터 그려서 위 뭉치가 앞에 겹친다.
+// 자라기: 떡잎·새순 → 큰 잎 몇 장 → 나무 전체가 커지며 뭉치가 안쪽부터 하나씩 부풀어 오름.
+struct Clump { double x, y, r, tb; int limb; };
+static void genCrownTree(Ctx &C) {
+	const int W = C.c.W; const uint32_t s = (uint32_t)C.v("seed");
+	Rng R(s); Rng V(s * 13 + 7);
+	const int kind = (int)C.v("kind"); const bool bush = kind == 3;
+	const double x = C.v("x"), vary = C.v("vary");
+	const double age = std::max(0.0, std::min(1.0, C.v("grow")));
+	auto vr = [&](double a, double b) { return 1 + vary * V.r(a, b); };
+	const double H = C.v("height") * vr(-0.4, 0.4);
+	const double trunkW = std::max(1.0, C.v("trunk") * vr(-0.3, 0.35));
+	const double lean = (C.v("lean") + vary * V.r(-12, 12)) * PI / 180;
+	const double bendAmt = vary * V.r(-0.35, 0.35);
+	const double leafR = std::max(2.0, C.v("leaf") * vr(-0.25, 0.25));
+	const double dens = std::max(0.2, C.v("leafy"));
+	const double widthMul = C.v("angle") / 30.0;
+	const int shapeType = bush ? 0 : (vary > 0.15 ? (int)(V.f() * 4) : 0);
+	const int wood = C.M.wood; if (wood < 0) return;
+	const int sy = C.v("y") >= 0 ? (int)C.v("y") : C.surface(std::max(0, std::min(W - 1, (int)x)));
+	const double bx = x + 0.5, by = sy + 0.5;
+	// 수관 모양
+	double trunkH, cw, ch;
+	switch (shapeType) {
+		case 1: trunkH = H * V.r(0.42, 0.55); cw = H * 1.25; ch = H * 0.42; break;   // 넓은 우산
+		case 2: trunkH = H * V.r(0.25, 0.35); cw = H * 0.6; ch = H * 0.72; break;    // 길쭉한 타원
+		case 3: trunkH = H * V.r(0.3, 0.42); cw = H * 1.0; ch = H * 0.62; break;     // 여러 덩어리
+		default: trunkH = H * V.r(0.3, 0.42); cw = H * 0.95; ch = H * 0.64; break;   // 둥근 돔
+	}
+	if (bush) { trunkH = H * 0.08; cw = H * 1.5; ch = H * 0.85; }
+	cw *= widthMul;
+	// 줄기 끝(갈라지는 곳)
+	const double fx = bx + std::sin(lean) * trunkH + bendAmt * trunkH * 0.3, fy = by - std::cos(lean) * trunkH;
+	struct Ell { double x, y, rx, ry; };
+	std::vector<Ell> ells;
+	const double ccx = fx + std::sin(lean) * ch * 0.3, ccy = fy - ch * 0.3;   // 갈라지는 곳이 수관 속에 묻히게
+	if (shapeType == 3) {   // 2~3 덩어리
+		const int n = 2 + (int)(V.f() * 2);
+		for (int i = 0; i < n; i++) {
+			const double u = n == 1 ? 0 : (2.0 * i / (n - 1) - 1);
+			ells.push_back({ccx + u * cw * 0.32 + V.r(-2, 2), ccy + std::fabs(u) * ch * 0.18 - (i == n / 2 ? ch * 0.15 : 0) + V.r(-2, 2), cw * V.r(0.28, 0.38), ch * V.r(0.36, 0.48)});
+		}
+	} else ells.push_back({ccx, ccy, cw * 0.5, ch * 0.5});
+	if (bush) ells[0].y = by - ch * 0.45;
+	// 뭉치 놓기: 윤곽 안을 고르게(가장자리에 조금 더), 뭉치가 윤곽 밖으로 너무 나가지 않게
+	std::vector<Clump> cl;
+	double area = 0; for (auto &e : ells) area += PI * e.rx * e.ry;
+	const int N = std::max(4, std::min(400, (int)(dens * 1.9 * area / (PI * leafR * leafR))));
+	for (int i = 0, tries = 0; i < N && tries < N * 20; tries++) {
+		const Ell &e = ells[(size_t)(R.f() * ells.size()) % ells.size()];
+		const double a = R.r(-PI, PI), q = std::pow(R.f(), 0.38);
+		const double r = leafR * R.r(0.75, 1.25);
+		const double px = e.x + std::cos(a) * q * std::max(1.0, e.rx - r * 0.55), py = e.y + std::sin(a) * q * std::max(1.0, e.ry - r * 0.55);
+		cl.push_back({px, py, r, 0, 0}); i++;
+	}
+	// 큰 가지(3~5개): 뭉치들을 방향으로 나눠 맡는다
+	const int nl = bush ? 4 : 3 + (int)(V.f() * 3);
+	std::vector<double> la(nl);
+	for (int i = 0; i < nl; i++) la[i] = (nl == 1 ? 0 : (2.0 * i / (nl - 1) - 1)) * (bush ? 1.1 : 0.9) + V.r(-0.15, 0.15);
+	std::vector<double> lx2(nl, 0), ly2(nl, 0), lc(nl, 0);
+	double maxd = 1;
+	for (auto &c : cl) {
+		const double a = std::atan2(c.x - fx, -(c.y - fy));
+		int best = 0; for (int i = 1; i < nl; i++) if (std::fabs(la[i] - a) < std::fabs(la[best] - a)) best = i;
+		c.limb = best; lx2[best] += c.x; ly2[best] += c.y; lc[best] += 1;
+		maxd = std::max(maxd, std::hypot(c.x - fx, c.y - fy));
+	}
+	for (int i = 0; i < nl; i++) if (lc[i] > 0) { lx2[i] /= lc[i]; ly2[i] /= lc[i]; } else { lx2[i] = fx + std::sin(la[i]) * cw * 0.3; ly2[i] = fy - ch * 0.4; }
+	// 자라는 때: 안쪽·아래 뭉치부터
+	const double sprout = 0.08;
+	for (auto &c : cl) c.tb = 0.3 + 0.5 * std::hypot(c.x - fx, c.y - fy) / maxd + R.r(0, 0.1);
+	// 아래쪽 뭉치부터 그리도록(위 뭉치가 앞에 겹침)
+	std::stable_sort(cl.begin(), cl.end(), [](const Clump &a, const Clump &b) { return a.y > b.y; });
+
+	const double S = age <= sprout ? 0.0 : 0.14 + 0.86 * std::pow((age - sprout) / (1 - sprout), 0.7);
+	auto TX = [&](double px) { return bx + (px - bx) * S; };
+	auto TY = [&](double py) { return by + (py - by) * S; };
+	auto bark = [&](int t) { return fb(C.M.barkT[t], wood); };
+	auto leafM = [&](int t) { t = std::max(0, std::min(4, t)); return fb(C.M.leafT[t], C.M.leaf); };
+	auto stemM = [&](int t) { if (age < sprout + 0.1) return leafM(t + 1); if (age < 0.4) return bark(std::max(0, t - 1)); return bark(t); };
+	const double thick = S * (0.55 + 0.45 * age);
+	std::vector<std::pair<int, int>> trunkCells;
+	// 휜 선 하나를 굵기 w0→w1로 그림(빛 쪽 밝게)
+	auto limb = [&](double x0, double y0, double x1, double y1, double bend, double w0, double w1, double frac, bool mark) {
+		if (frac <= 0) return;
+		const double L = std::hypot(x1 - x0, y1 - y0); const int steps = std::max(2, (int)std::ceil(L * frac * 2));
+		const double nx = -(y1 - y0) / std::max(1e-6, L), ny = (x1 - x0) / std::max(1e-6, L);
+		for (int i = 0; i <= steps; i++) {
+			const double t = frac * i / steps; const double b = std::sin(t * PI) * bend * L;
+			const double px = x0 + (x1 - x0) * t + nx * b, py = y0 + (y1 - y0) * t + ny * b;
+			const double r = std::max(0.5, (w0 + (w1 - w0) * t) * 0.5 * std::min(1.0, (frac - t) * L / 3 + 0.4));
+			const int R0 = (int)std::ceil(r) + 1;
+			for (int yy = (int)std::floor(py) - R0; yy <= (int)std::floor(py) + R0; yy++) for (int xx = (int)std::floor(px) - R0; xx <= (int)std::floor(px) + R0; xx++) {
+				const double dx = xx + 0.5 - px, dy = yy + 0.5 - py; if (dx * dx + dy * dy > r * r + 0.25) continue;
+				const int c = C.get(xx, yy); if (c < 0 || !(c == C.M.air || C.isLeaf(c) || C.isWood(c))) continue;
+				const double side = r > 0.9 ? (dx * -0.9 + dy * -0.3) / r : 0;
+				C.putS(xx, yy, stemM(side > 0.35 ? 0 : (side < -0.25 ? 2 : 1)), 128);
+				if (mark && r >= 1.2) trunkCells.push_back({xx, yy});
+			}
+		}
+	};
+	if (S > 0) {
+		// 줄기(밑이 넓고 위로 가늘게) → 큰 가지 → 잔가지
+		const double tf = std::min(1.0, (age - sprout) / 0.05);
+		if (!bush) limb(bx, by, TX(fx), TY(fy), bendAmt * 0.12, trunkW * 1.25 * thick, trunkW * 0.8 * thick, tf, true);
+		for (int i = 0; i < nl; i++) {
+			if (lc[i] <= 0) continue;   // 잎 뭉치가 없는 큰 가지는 그리지 않음(맨가지 방지)
+			const double tb = sprout + 0.08 + i * 0.025;
+			const double f = std::max(0.0, std::min(1.0, (age - tb) / 0.15));
+			const double sxp = bush ? bx + (i - nl / 2.0) * 1.5 : TX(fx), syp = bush ? by : TY(fy);
+			limb(sxp, syp, TX(lx2[i]), TY(ly2[i]), V.r(-0.12, 0.12), trunkW * (bush ? 0.45 : 0.6) * thick, std::max(0.8, trunkW * 0.25 * thick), f, false);
+		}
+		for (auto &c : cl) {
+			const double f = std::max(0.0, std::min(1.0, (age - (c.tb - 0.06)) / 0.1));
+			const double mx = fx + (lx2[c.limb] - fx) * 0.6, my = fy + (ly2[c.limb] - fy) * 0.6;
+			limb(TX(mx), TY(my), TX(c.x), TY(c.y), 0.08, std::max(0.8, trunkW * 0.28 * thick), 0.6, f, false);
+		}
+	}
+	// 밑동 넓게 + 뿌리
+	if (!bush && S > 0) {
+		const double flare = trunkW * 0.6 * thick;
+		if (flare > 0.8) for (int yy = (int)by - 2; yy <= (int)by; yy++) for (int xx = (int)(bx - flare - 2); xx <= (int)(bx + flare + 2); xx++) {
+			const double w = flare + (yy - (by - 3)) * 0.8 * std::min(1.0, S * 2); if (std::fabs(xx + 0.5 - bx) > w) continue;
+			const int c = C.get(xx, yy); if (c == C.M.air || C.isLeaf(c) || (c >= 0 && c < (int)C.M.soft.size() && C.M.soft[c])) C.putS(xx, yy, stemM(xx + 0.5 < bx ? 1 : 2), 128);
+		}
+		const int roots = (int)C.v("roots");
+		for (int i = 0; i < roots; i++) {
+			Rng RR(s * 31 + 1000 + i); const double side = (i % 2 == 0) ? 1 : -1;
+			double a = PI + side * RR.r(0.7, 1.35), px = bx, py = by - 0.5;
+			const double len = H * 0.2 * RR.r(0.7, 1.3) * S, w0 = std::max(1.0, trunkW * 0.55 * thick);
+			for (double d = 0; d < len; d += 0.5) {
+				px += std::sin(a) * 0.5; py -= std::cos(a) * 0.5; a += side * RR.r(-0.02, 0.06);
+				const double r = std::max(0.5, w0 * (1 - d / std::max(1.0, len)) * 0.5);
+				for (int yy = (int)std::floor(py - r); yy <= (int)std::floor(py + r); yy++) for (int xx = (int)std::floor(px - r); xx <= (int)std::floor(px + r); xx++) {
+					const int c = C.get(xx, yy); if (c >= 0 && c < (int)C.M.soft.size() && C.M.soft[c]) C.putS(xx, yy, bark(2), 128);
+				}
+			}
+		}
+	}
+	// 떡잎·새순
+	if (age > 0 && age < sprout + 0.12) {
+		const int tx = (int)std::floor(bx), base = (int)std::floor(by) - 1;
+		const double f = std::min(1.0, age / sprout); const int h = 1 + (int)std::round(f * 5); const bool wilt = age >= sprout + 0.05;
+		if (age < sprout) for (int k = 0; k < h; k++) C.putS(tx, base - k, leafM(2), 128);
+		const int cy = base - std::min(h, 3);
+		if (f > 0.12) {
+			const int L[][3] = {{-1, 0, 0}, {-2, 0, 0}, {-3, 0, 1}, {-2, -1, 0}, {-3, 1, 1}, {1, 0, 0}, {2, 0, 0}, {3, 0, 1}, {2, -1, 0}, {3, 1, 2}};
+			for (auto &q : L) { const int yy = cy + q[1] + (wilt ? 1 : 0); const int c = C.get(tx + q[0], yy); if (c == C.M.air || C.isLeaf(c)) C.putS(tx + q[0], yy, leafM((wilt ? 3 : 0) + q[2]), 128); }
+		}
+		if (f > 0.55 && age < sprout) {
+			const int L[][3] = {{-1, 0, 0}, {-2, -1, 0}, {1, 0, 1}, {2, -1, 1}};
+			for (auto &q : L) { const int c = C.get(tx + q[0], base - h + 1 + q[1]); if (c == C.M.air || C.isLeaf(c)) C.putS(tx + q[0], base - h + 1 + q[1], leafM(q[2]), 128); }
+		}
+	}
+	// 잎 뭉치
+	if (S > 0 && C.M.leaf >= 0) {
+		std::vector<unsigned char> tm; int mx0 = 1 << 30, my0 = 1 << 30, mx1 = -(1 << 30), my1 = -(1 << 30);
+		for (auto &t : trunkCells) { mx0 = std::min(mx0, t.first); mx1 = std::max(mx1, t.first); my0 = std::min(my0, t.second); my1 = std::max(my1, t.second); }
+		const int mw = mx1 - mx0 + 1, mh = my1 - my0 + 1;
+		if (!trunkCells.empty() && mw * mh < 4000000) { tm.assign((size_t)mw * mh, 0); for (auto &t : trunkCells) tm[(t.second - my0) * mw + (t.first - mx0)] = 1; }
+		const double lx = -0.55, ly = -0.72, lz = 0.42;
+		double gx0 = 1e9, gx1 = -1e9, gy0 = 1e9, gy1 = -1e9;
+		for (auto &c : cl) { gx0 = std::min(gx0, c.x - c.r); gx1 = std::max(gx1, c.x + c.r); gy0 = std::min(gy0, c.y - c.r); gy1 = std::max(gy1, c.y + c.r); }
+		const double gcx = (gx0 + gx1) / 2, gcy = (gy0 + gy1) / 2, grx = std::max(2.0, (gx1 - gx0) / 2), gry = std::max(2.0, (gy1 - gy0) / 2);
+		int ci = 0;
+		for (auto &c : cl) {
+			ci++;
+			const double f = std::max(0.0, std::min(1.0, (age - c.tb) / 0.12));
+			if (f <= 0) continue;
+			const bool fresh = age - c.tb < 0.08;
+			const double cxp = TX(c.x), cyp = TY(c.y), rr = c.r * S * (0.35 + 0.65 * f);
+			if (rr < 1.6) {   // 아직 작을 땐 큰 잎 한 장
+				const int sh = 6 + ci % 3;
+				for (int k = 0; k < 8; k++) {
+					const int *p = LEAF_SHAPES[sh][k]; if (p[0] == 9) break;
+					const int xx = (int)std::floor(cxp) + p[0] - 1, yy = (int)std::floor(cyp) + p[1] - 1;
+					const int cc = C.get(xx, yy); if (cc == C.M.air || C.isLeaf(cc)) C.putS(xx, yy, leafM(1 - p[2]), 128);
+				}
+				continue;
+			}
+			// 수관 전체에서 이 뭉치 자리의 빛(위·왼쪽 뭉치는 밝고 아래·오른쪽은 어둡게)
+			double gxn = (c.x - gcx) / grx, gyn = (c.y - gcy) / gry; double g2 = gxn * gxn + gyn * gyn; if (g2 > 1) { gxn /= std::sqrt(g2); gyn /= std::sqrt(g2); g2 = 1; }
+			const double lamG = gxn * lx + gyn * ly + std::sqrt(1 - g2) * lz;
+			const int R0 = (int)std::ceil(rr * 1.25) + 1;
+			const uint32_t cs = s * 977 + ci * 131;
+			for (int yy = (int)std::floor(cyp) - R0; yy <= (int)std::floor(cyp) + R0; yy++) for (int xx = (int)std::floor(cxp) - R0; xx <= (int)std::floor(cxp) + R0; xx++) {
+				const double dx = xx + 0.5 - cxp, dy = yy + 0.5 - cyp; const double d = std::sqrt(dx * dx + dy * dy);
+				const double ang = std::atan2(dy, dx);
+				// 잎 모양 울퉁불퉁한 테두리
+				const double edge = rr * (1 + 0.16 * noise1(ang * 2.2 + 10, cs) + 0.08 * noise1(ang * 6.0 + 30, cs + 1));
+				if (d > edge) continue;
+				const int cc = C.get(xx, yy); if (cc < 0 || !(cc == C.M.air || C.isLeaf(cc) || C.isWood(cc))) continue;
+				if (!tm.empty()) { const int ix = xx - mx0, iy = yy - my0; if (ix >= 0 && iy >= 0 && ix < mw && iy < mh && tm[iy * mw + ix]) continue; }
+				double nx = dx / edge, ny = dy / edge; const double n2 = std::min(1.0, nx * nx + ny * ny);
+				const double lamL = nx * lx + ny * ly + std::sqrt(1 - n2) * lz;
+				double v = 0.62 * lamL + 0.4 * lamG - 0.26 + 0.12 * noise2(xx * 0.5, yy * 0.5, s + 61);
+				const double hsh = h01(xx, yy, s + 62);   // 잎결: 군데군데 한 단계 밝거나 어둡게
+				if (hsh < 0.1) v += 0.28; else if (hsh > 0.88) v -= 0.28;
+				if (d > edge - 1.2 && ny > 0.15) v -= 0.25;   // 아래쪽 가장자리 테두리 그늘(뭉치 사이 경계)
+				int tone = v > 0.6 ? 0 : v > 0.32 ? 1 : v > 0.05 ? 2 : v > -0.25 ? 3 : 4;
+				if (fresh) tone = std::max(0, tone - 1);
+				C.putS(xx, yy, leafM(tone), 128);
+			}
+		}
+	}
+	// 밑동 풀
+	if (!bush && C.M.grassT[1] >= 0 && age > 0.3) {
+		const double gw = (trunkW * 2.5 + 5) * S * std::min(1.0, (age - 0.3) / 0.3);
+		for (int xx = (int)(bx - gw); xx <= (int)(bx + gw); xx++) {
+			const double f = 1 - std::fabs(xx + 0.5 - bx) / std::max(0.5, gw); if (f <= 0) continue;
+			int gy = sy; for (int k = 0; k < 4 && !C.ground(xx, gy); k++) gy++;
+			const int n = (int)std::round(f * 2.2 + 0.8 * noise1(xx * 0.7, s + 70));
+			for (int k = 1; k <= n; k++) { const int yy = gy - k; if (!C.air(xx, yy)) continue; C.putS(xx, yy, C.M.grassT[k == n ? 0 : 1], 128); }
+		}
+	}
+}
+
 static void genTree(Ctx &C) {
 	const int W = C.c.W; const uint32_t s = (uint32_t)C.v("seed"); Rng R(s);
 	const double x = C.v("x"); const int kind = (int)C.v("kind");
@@ -369,6 +589,7 @@ static void genTree(Ctx &C) {
 	const int depth = (int)C.v("depth"), split = (int)C.v("split"), roots = (int)C.v("roots");
 	const double leafR = C.v("leaf"), leafy = C.v("leafy"), age = std::max(0.0, std::min(1.0, C.v("grow")));
 	const int wood = C.M.wood; if (wood < 0) return;
+	if (kind == 0 || kind == 3) { genCrownTree(C); return; }   // 활엽수·덤불은 뭉치 수관 방식
 	const int sy = C.v("y") >= 0 ? (int)C.v("y") : C.surface(std::max(0, std::min(W - 1, (int)x)));
 	const double bx = x + 0.5, by = sy + 0.5;
 
