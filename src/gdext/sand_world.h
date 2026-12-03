@@ -3,6 +3,7 @@
 #include <vector>
 #include <algorithm>
 #include "core/sandsim.hpp"
+#include "core/history.hpp"
 #include "sand_bodies.h"
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
@@ -149,6 +150,27 @@ public:
 	void set_record_events(bool v);
 	Dictionary take_events();
 
+	// ---- 시간 기록 (되감기·빨리감기·갈래·복원 붓) ----
+	void set_history_enabled(bool v);
+	bool get_history_enabled() const { return hist_on; }
+	void set_history_max_mb(int v) { hist.maxBytes = (size_t)(v < 8 ? 8 : v) << 20; }
+	int get_history_max_mb() const { return (int)(hist.maxBytes >> 20); }
+	int get_history_length() const { return hist.length(); }
+	int get_history_index() const { return hist.index(); }
+	int get_history_dropped() const { return hist.base(); }
+	int64_t get_history_bytes() const { return (int64_t)hist.bytes(); }
+	int history_seek(int index);        // 그 프레임으로 이동하고 멈춤
+	int history_step(int frames);       // 음수면 되감기
+	void history_resume();              // 멈춘 곳에서 다시 흐름(그 뒤 기록은 버려짐 = 갈래)
+	void history_clear();
+	void set_time_frozen(bool v);
+	bool is_time_frozen() const { return frozen; }
+	void history_mark_origin();         // 지금 지형을 복원 붓의 기준으로
+	void history_origin_from(int index);   // 기록의 그 프레임을 기준으로
+	bool has_origin() const { return !origin.empty(); }
+	int restore_area(int x, int y, int r, double prob = 1.0);   // 원 안 칸을 기준 지형으로 되돌림
+	Ref<ImageTexture> get_view_texture() { if (!view_on) { view_on = true; update_view(false); } return view_tex; }   // R=물질 G=명암 B=불 A=몸체 (셰이더용)
+
 	sandsim::World *core() { return world.get(); }
 
 protected:
@@ -190,6 +212,14 @@ private:
 	bool in_bounds(int x, int y) const { return world && x >= 0 && y >= 0 && x < world->W && y < world->H; }
 	bool valid_mat(int m) const { return world && m >= 0 && m < world->M.N; }
 	void upload();
+	// 시간 기록
+	sandsim::History hist; bool hist_on = false, frozen = false, view_on = false;
+	std::vector<uint8_t> scratch, origin;
+	PackedByteArray view; Ref<Image> view_img; Ref<ImageTexture> view_tex;
+	void record();
+	void load_current();
+	void touch() { if (frozen) history_resume(); }
+	void update_view(bool bodies_painted);
 };
 
 } // namespace godot

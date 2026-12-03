@@ -67,6 +67,22 @@ sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
 원본과 다른 점: Godot 핀 이음은 Box2D보다 물러서, 흔들다리는 (1) 물리 한 걸음마다 이음 위치를 다시 맞추고 (2) 이음이 붙어 있는 동안 판자를 6배 무겁게 계산합니다(받는 힘도 6배라 물에 뜨는 정도는 같음). 이음은 크게 벌어지거나, 조금 벌어진 채 0.5초 넘게 버티면 끊어집니다.
 강체는 Godot 물리라 원본과 칸 단위로 같지는 않습니다. 시험: `godot --headless --path project -s res://tests/rigid_test.gd` (7개).
 
+## 시간 기록 (되감기·빨리감기·갈래·복원 붓)
+
+매 틱 끝에 세계 상태를 기록해 두고 앞뒤로 오갈 수 있습니다. 폭발로 부서지고 불탄 지형, 날아간 상자·통·바위가 되감으면 그대로 돌아옵니다.
+
+- 켜기: `history_enabled = true`, 용량 `history_max_mb`(기본 256, 넘으면 오래된 프레임부터 버림)
+- 칸 배열(물질·수명·불·명암·속도 등)은 앞 프레임과의 XOR 차분을 0 구간 압축해 저장 (600×340 장면에서 프레임당 약 40KB). 입자·탄·폭발 대기열·몸체는 프레임마다 통째로 저장
+- 이동: `history_seek(i)`, `history_step(±n)` → 시간이 멈추고(물리 공간도 멈춤) 그 프레임 모습이 됩니다
+- 다시 흐르기: `history_resume()` 또는 아무 조작(`paint`, `explode`, `add_crate` 등)을 하면 그 시점부터 새로 흐르고 뒤 기록은 버려집니다(갈래)
+- 멈춤: `set_time_frozen(true/false)`, `is_time_frozen()`
+- 보기: `get_history_length()`, `get_history_index()`, `get_history_bytes()`, `get_history_dropped()`
+- 복원 붓: `history_mark_origin()`(지금 지형을 기준으로) 또는 `history_origin_from(i)`, 그다음 `restore_area(x, y, 반지름, 확률)`로 원 안 칸만 기준 지형으로 되돌림
+- 셰이더용 칸 정보: `get_view_texture()` (R 물질, G 명암, B 불, A 몸체=255·날아가는 알갱이=128). `auto_draw = false`면 이 텍스처만 매 틱 갱신
+- 흔들다리 이음은 기록하지 않습니다(되감으면 판자가 낱개 몸체가 됨). 몸체는 되감을 때 다시 만들어지므로 번호(id)가 바뀝니다.
+
+시험: `godot --headless --path project -s res://tests/history_test.gd` (13개).
+
 ## 튕김(반동)
 
 원본에 없는 기능입니다. 날아가는 물질 알갱이(폭발 파편, `shoot()`으로 쏜 것)가 벽에 맞으면 **쏜 물질과 벽의 재질, 벽의 상태**에 따라 튕깁니다.

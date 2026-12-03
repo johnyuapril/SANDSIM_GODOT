@@ -2,6 +2,7 @@ extends Node2D
 # 렌더 실험장: 시뮬레이션을 매 프레임 읽어 도트로 그리는 셰이더(shaders/pixel_*.gdshaderinc)를 여러 상황에서 맞춰 보는 곳
 # 열기: Godot에서 render_lab.tscn을 열고 F6(현재 장면 실행)
 # 조작: 1~9·0 상황 바꾸기 · R 다시 · 마우스 왼쪽 = 불 붙이기 · 오른쪽 = 물 붓기 · E = 마우스 자리 폭발
+#       Q/W 누르기 = 시간 되감기/빨리감기 · F = 복원 붓 · 아래 막대 = 그 시각으로 (time_lab.gd)
 #       G = 셰이더 끄고 켜기(엔진 원래 그림과 비교) · 스페이스 = 멈춤 · 오른쪽 슬라이더로 불꽃 모양 조절
 
 const GW := 320
@@ -10,7 +11,8 @@ const SC := 4.0
 const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발로 흩어짐", "4 물로 일부 끄기", "5 기름 웅덩이",
 	"액체", "6 물 붓기", "7 여러 액체", "8 용암과 물",
 	"연기", "9 모닥불 연기", "10 증기와 독가스",
-	"동굴", "11 횃불·화로·모닥불"]
+	"동굴", "11 횃불·화로·모닥불",
+	"시간", "12 부수고 태운 뒤 되감기", "16 나만 시간 밖(묶기)"]
 const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost", "fizz"]
 # 이름, 비침(투명도: 물 가장 맑음 > 산성 > 점액 > 독 > 기름 > 피 > 용암 불투명), 그리는 방식(pl_style)
 const LIQUIDS := [["water", 0.5, 0], ["oil", 0.12, 6], ["acid", 0.46, 1], ["slime", 0.26, 4], ["blood", 0.05, 3], ["poison", 0.16, 2], ["lava", 0.0, 5]]
@@ -152,6 +154,10 @@ var paused := false
 var help: Label
 var on := true
 const BounceLab := preload("res://bounce_lab.gd")
+const TimeLab := preload("res://time_lab.gd")
+const OutOfTime := preload("res://out_of_time.gd")
+var oot: Node2D                  # 나만 시간 밖(주인공·몬스터·묶기)
+var tlab: Node2D                 # 시간 조작(되감기·복원 붓)
 var blab: Node2D                 # 반동 탭
 var tabs: TabContainer
 
@@ -211,6 +217,12 @@ func _ready() -> void:
 	add_child(blab)
 	blab.setup(self, sim, GW, GH, SC)
 	blab.visible = false
+	tlab = TimeLab.new()
+	add_child(tlab)
+	tlab.setup(self, sim, sim.position, SC)
+	oot = OutOfTime.new()
+	add_child(oot)
+	oot.setup(self, sim, tlab)
 	_build_ui()
 	load_scene(1)
 
@@ -225,7 +237,7 @@ func _swap_fire() -> void:
 	_help()
 
 func _help() -> void:
-	help.text = "불꽃: %s (V로 바꾸기) · B: 실루엣만 %s\n왼쪽 클릭: 불 · 오른쪽 클릭: 물\nE: 폭발 · R: 다시 · 스페이스: 멈춤" % ["새 판(v2)" if use_v2 else "이전 판", "켜짐" if sil else "꺼짐"]
+	help.text = "불꽃: %s (V로 바꾸기) · B: 실루엣만 %s\n왼쪽 클릭: 불 · 오른쪽 클릭: 물\nE: 폭발 · R: 다시 · 스페이스: 멈춤\nQ/W: 되감기·빨리감기 · F: 복원 붓 · T: 복원 기준\n16번(] 키): ←→ 이동 · ↑ 점프 · L 몬스터 묶기/풀기" % ["새 판(v2)" if use_v2 else "이전 판", "켜짐" if sil else "꺼짐"]
 
 func _build_ui() -> void:
 	var ui := CanvasLayer.new(); add_child(ui)
@@ -282,7 +294,10 @@ func _tab_box(title: String) -> VBoxContainer:
 
 func _on_tab(t: int) -> void:
 	var bounce := t == 1
+	tlab.enabled = not bounce
+	if bounce: sim.history_clear()
 	if bounce: keepers = []
+	if bounce: oot.stop()
 	blab.activate(bounce)
 	if not bounce: load_scene(scene_no)
 	P("amb", 0.75 if bounce else 0.55)   # 반동 탭은 불빛 없이도 잘 보이게
@@ -304,6 +319,8 @@ func load_scene(n: int) -> void:
 	P("glow", 2.0 if n in [11, 13] else 1.5)
 	P("glow_max", 1.9 if n in [11, 13] else 1.6)
 	sim.clear()
+	tlab.reset()
+	if n != 16: oot.stop()
 	box(0, GH - 14, GW - 1, GH - 1, "rock")
 	box(0, 0, 3, GH - 1, "rock")
 	box(GW - 4, 0, GW - 1, GH - 1, "rock")
@@ -397,6 +414,58 @@ func load_scene(n: int) -> void:
 			box(80, 20, 110, 50, "water")
 			box(154, g - 18, 259, g, "acid")
 			box(190, 20, 220, 50, "water")
+		12: # 시간 복원: 오두막·돌다리·화약 든 메사·연못·나무, 폭탄상자·기름통·바위. 부수고 태운 뒤 Q로 되감거나 F로 복원
+			box(4, g - 8, GW - 5, g, "dirtwall")
+			for x in range(4, GW - 4):   # 완만한 언덕
+				var h := int(4 + 4 * sin(x * 0.045) + 3 * sin(x * 0.11 + 1.3))
+				if h > 0: box(x, g - 8 - h, x, g - 9, "dirtwall")
+			var gy := func(x: int) -> int:
+				return g - 8 - int(4 + 4 * sin(x * 0.045) + 3 * sin(x * 0.11 + 1.3))
+			# 나무 오두막
+			var hg: int = gy.call(42)
+			box(28, hg - 22, 30, hg, "wood")
+			box(54, hg - 22, 56, hg, "wood")
+			for i in 8:
+				box(25 + i * 2, hg - 24 - i * 2, 59 - i * 2, hg - 23 - i * 2, "wood")
+			# 돌다리
+			for x in range(96, 151):
+				var k := (x - 123.0) / 27.0
+				var top := 100 + int(k * k * 10)
+				box(x, top, x, top + 5, "rock")
+			box(92, 100, 98, gy.call(95), "rock")
+			box(148, 100, 154, gy.call(151), "rock")
+			# 메사: 흙벽 윗면, 속에 화약 줄기
+			box(190, 78, 250, g - 8, "rock")
+			box(190, 74, 250, 79, "dirtwall")
+			box(200, 98, 240, 103, "gunpowder")
+			# 연못
+			box(268, gy.call(268) - 2, 272, g - 8, "rock")
+			box(306, gy.call(306) - 2, 310, g - 8, "rock")
+			box(273, g - 30, 305, g - 9, "air")
+			box(273, g - 26, 305, g - 9, "water")
+			# 나무 두 그루
+			for x in [76, 172]:
+				var b: int = gy.call(x)
+				box(x, b - 30, x + 2, b, "wood")
+				box(x - 10, b - 40, x + 12, b - 30, "wood")
+				box(x - 5, b - 46, x + 7, b - 40, "wood")
+			# 몸체
+			sim.add_crate(225, 64)
+			sim.add_barrel(66, hg - 6, M("oil"))
+			sim.add_boulder(165, gy.call(165) - 6, 5)
+		16: # 나만 시간 밖: 왼쪽 언덕(주인공)과 오른쪽 언덕(몬스터) 사이 나무 다리, 아래는 용암.
+			# 다리를 태워 몬스터를 떨어뜨린 뒤 Q로 되감으면 몬스터도 같이 돌아옴. L로 묶어 두면 몬스터는 그대로, 다리만 돌아옴
+			var top := g - 30
+			box(4, top, 120, g, "rock")
+			box(4, top, 120, top + 3, "dirtwall")
+			box(180, top, GW - 5, g, "rock")
+			box(180, top, GW - 5, top + 3, "dirtwall")
+			box(121, g - 8, 179, g, "lava")
+			box(148, top + 3, 152, g - 9, "rock")   # 다리 가운데 기둥
+			box(121, top, 179, top + 2, "wood")
+			box(30, top - 40, 32, top - 1, "wood")   # 왼쪽 나무 한 그루
+			box(20, top - 50, 42, top - 40, "wood")
+			oot.spawn(Vector2(50, top), [Vector2(250, top)])
 		15: # 액체 모양 비교: 물·산성·독·피·점액·용암 웅덩이(깊이 40칸)
 			var names := ["water", "acid", "poison", "blood", "slime", "lava"]
 			for i in 6:
@@ -415,7 +484,7 @@ func _cell_at_mouse() -> Vector2i:
 	return Vector2i(int(p.x), int(p.y))
 
 func _physics_process(_dt: float) -> void:
-	if keepers.size() > 0 and Engine.get_physics_frames() % 6 == 0:   # 연료를 자주 채워 횃불·모닥불이 꺼졌다 켜지며 번쩍이지 않게
+	if keepers.size() > 0 and Engine.get_physics_frames() % 6 == 0 and not sim.is_time_frozen():   # 연료를 자주 채워 횃불·모닥불이 꺼졌다 켜지며 번쩍이지 않게
 		var wood := M("wood")
 		for k in keepers:
 			for y in range(k[1], k[3] + 1):
@@ -431,7 +500,7 @@ func _physics_process(_dt: float) -> void:
 		return
 	var c := _cell_at_mouse()
 	var inside := c.x >= 0 and c.y >= 0 and c.x < GW and c.y < GH
-	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): sim.ignite(c.x, c.y, 3)
+	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and (tlab.hold_dir == 0 or tlab.flowing) and not tlab.dragging: sim.ignite(c.x, c.y, 3)
 	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): sim.paint(c.x, c.y, 3, M("water"))
 
 func _unhandled_input(ev: InputEvent) -> void:
@@ -446,11 +515,17 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9: load_scene(ev.keycode - KEY_0)
 			KEY_0: load_scene(10)
 			KEY_MINUS: load_scene(11)
+			KEY_EQUAL: load_scene(12)
+			KEY_BRACKETRIGHT: load_scene(16)
 			KEY_R: load_scene(scene_no)
 			KEY_G: _set_on(not on)
 			KEY_V: _swap_fire()
 			KEY_B:
 				sil = not sil; P("sil", 1.0 if sil else 0.0); _help()
-			KEY_SPACE: paused = not paused; sim.running = not paused
+			KEY_SPACE:
+				if tlab.is_past() or sim.is_time_frozen():
+					tlab.resume(); paused = false; sim.running = true
+				else:
+					paused = not paused; sim.running = not paused
 			KEY_E:
 				var c := _cell_at_mouse(); sim.explode(c.x, c.y, 8, 5)

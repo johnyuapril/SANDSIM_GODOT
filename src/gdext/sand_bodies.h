@@ -59,6 +59,13 @@ public:
 	SBody *bodyAt(int x, int y);
 	SBody *bodyAtGeom(int x, int y, int *matOut = nullptr);   // 찍혀 있지 않을 때도 모양으로 찾음
 	void onExplode(int cx, int cy, int r, double p);
+	// 시간 되감기: 몸체 상태 저장·복원(이음은 저장하지 않음), 보여 주기용 찍기
+	void save(std::vector<uint8_t> &out);
+	bool load(const uint8_t *&p, const uint8_t *end);
+	void paint(uint8_t *rgba, uint8_t *view = nullptr);   // 찍지 않고 그림에만 몸체를 그림(되감기 중 보여 주기)
+	void setActive(bool on);
+	void stampAll();      // 보여 주기용 찍기(뒤에 dropStamps와 상태 되돌리기를 함께)
+	void dropStamps();
 
 	std::vector<SBody *> bodies;
 	std::vector<SJoint> joints;
