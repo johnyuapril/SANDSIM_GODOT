@@ -1,6 +1,7 @@
 extends SceneTree
 # 시간 실험(렌더 실험장 12번) 자동 시험·녹화:
-#   xvfb-run -a -s "-screen 0 1700x900x24" godot --path . --rendering-driver opengl3 --fixed-fps 60 -s res://tools/time_lab_test.gd -- out=폴더 [frames=1]
+#   xvfb-run -a -s "-screen 0 1700x900x24" godot --path . --rendering-driver opengl3 -s res://tools/time_lab_test.gd -- out=폴더 [frames=1]
+#   (--fixed-fps를 주면 빨리 흐름(time_scale) 시험이 안 맞음: 한 화면 프레임에 물리 1번으로 고정되기 때문)
 # 부수고 태운 뒤 Q로 되감으면 칸이 그대로 돌아오는지, 갈래, 복원 붓. frames=1 이면 GIF용 연속 사진(반 크기)
 var lab
 var tl
@@ -107,5 +108,22 @@ func _run() -> void:
 		for x in range(100, 148):
 			if now[y * W + x] != before[y * W + x]: diff += 1
 	ok(diff < 150, "복원 붓으로 돌다리가 다시 생김 (%d칸 되돌림, 남은 차이 %d)" % [n, diff])
+	# Q를 누르다 떼면 그 시점부터 바로 다시 흐름
+	tl.hold_dir = -1
+	await wait(30)
+	var at_release: int = sim.get_history_index()
+	ok(sim.is_time_frozen(), "Q 누르는 동안은 멈춰서 되감김")
+	tl.hold_dir = 0
+	await wait(20)
+	ok(not sim.is_time_frozen() and sim.get_history_index() > at_release, "Q를 떼면 그 시점부터 다시 흐름")
+	# 지금에서 W: 세상이 빨리 흐름
+	var len0: int = sim.get_history_length() + sim.get_history_dropped()
+	tl.hold_dir = 1
+	await wait(60)
+	var flowed: int = sim.get_history_length() + sim.get_history_dropped() - len0
+	ok(tl.flowing and flowed > 120, "지금에서 W를 누르면 빨리 흐름 (화면 60프레임에 %d틱, x%.1f)" % [flowed, Engine.time_scale])
+	tl.hold_dir = 0
+	await wait(5)
+	ok(Engine.time_scale == 1.0 and not sim.is_time_frozen(), "떼면 보통 속도로")
 	print("TIMELAB %d ok %d fail" % [ok_n, fail_n])
 	quit(1 if fail_n else 0)

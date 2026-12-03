@@ -1,7 +1,8 @@
 extends Node2D
 # 렌더 실험장의 시간 조작: 엔진 시간 기록(history_*)으로 되감기·빨리감기·갈래·복원 붓
 #   Q 누르기 = 되감기, W 누르기 = 빨리감기 (오래 누를수록 빨라짐, Shift = 정밀)
-#   스페이스 = 과거를 보는 중이면 거기서 다시 흐르기(그 뒤 기록은 사라짐 = 갈래)
+#   지금 시점에서 W = 세상이 빨리 흐름(최대 8배, 그 사이 불 붙이기·폭발 등 조작 가능)
+#   손을 떼면 그 시점부터 다시 흐름(그 뒤 기록은 사라짐 = 갈래). 스페이스 = 멈춤
 #   F 누르기 = 복원 붓(마우스 자리 칸을 처음 지형으로), T = 지금 지형을 복원 기준으로
 #   시뮬 아래 막대 = 눌러서 그 시각으로 이동 (주황 점 = 폭발)
 
@@ -22,6 +23,7 @@ var rate := 0.0
 var fine := false
 var manual := 0              # 녹화용: 화면 프레임마다 정해진 틱 수
 var was_manual := false
+var flowing := false   # 지금에서 빨리 흐르는 중
 var settle := 0
 var marks: Array = []        # 폭발한 절대 프레임
 var msg := ""
@@ -65,7 +67,7 @@ func _physics_process(_dt: float) -> void:
 	if not enabled:
 		return
 	var c := cell_at_mouse()
-	if auto_input and Input.is_physical_key_pressed(KEY_F) and hold_dir == 0:
+	if auto_input and Input.is_physical_key_pressed(KEY_F) and (hold_dir == 0 or flowing):
 		sim.restore_area(c.x, c.y, brush, 0.35)
 
 
@@ -95,12 +97,26 @@ func _scrub(delta: float) -> void:
 	if was_manual:
 		was_manual = false
 		hold_dir = 0
+	delta /= Engine.time_scale   # 빨리 흐르는 동안에도 실제 시간으로 잼
 	if hold_dir == 0:
+		if Engine.time_scale != 1.0: _flow(1.0)
+		if hold_time > 0.0 and not dragging:
+			resume()   # 손을 떼면 그 시점부터 다시 흐름(뒤 기록은 버려짐 = 갈래)
 		hold_time = 0.0
 		acc = 0.0
 		rate = 0.0
 		return
 	hold_time += delta
+	if hold_dir > 0 and not is_past():
+		# 지금에서 앞으로: 세상이 빨리 흐름 (불 붙이고 빨리 감기 같은 전략)
+		if sim.is_time_frozen(): resume()
+		var k := 2.0 if fine else minf(FLOW_MAX, 1.5 + hold_time * hold_time * FLOW_RAMP)
+		_flow(k)
+		rate = k * 60.0
+		flowing = true
+		return
+	flowing = false
+	if Engine.time_scale != 1.0: _flow(1.0)
 	var r := FINE_RATE if fine else minf(MAX_RATE, START_RATE + hold_time * hold_time * RAMP)
 	rate = r * hold_dir
 	acc += rate * delta
@@ -112,7 +128,15 @@ func _scrub(delta: float) -> void:
 	var before := sim.get_history_index()
 	sim.history_step(n)
 	if sim.get_history_index() == before:
-		show_msg("기록의 처음이에요" if hold_dir < 0 else "지금이에요 (스페이스로 다시 흐르기)", 0.6)
+		show_msg("기록의 처음이에요" if hold_dir < 0 else "지금이에요", 0.6)
+
+
+# 빨리 흐르기: 지금(기록의 끝)에서 앞으로 감기를 누르면 세상 전체를 빠르게 돌림(물리 틱을 한 화면 프레임에 여러 번)
+const FLOW_MAX := 8.0
+const FLOW_RAMP := 4.0
+func _flow(k: float) -> void:
+	Engine.time_scale = k
+	Engine.max_physics_steps_per_frame = int(ceil(k)) + 2
 
 
 func is_past() -> bool:
@@ -145,8 +169,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 			dragging = true
 			_seek(ev.position.x)
 			get_viewport().set_input_as_handled()
-		elif not ev.pressed:
+		elif not ev.pressed and dragging:
 			dragging = false
+			resume()   # 막대에서 손을 떼면 그 시각부터 다시 흐름
 	elif ev is InputEventMouseMotion and dragging:
 		_seek(ev.position.x)
 
@@ -186,12 +211,12 @@ func _draw() -> void:
 	var behind := (n - 1 - i) / 60.0
 	var st := "▶ 흐르는 중"
 	if hold_dir != 0:
-		st = ("◀◀ 되감기 x%d" if hold_dir < 0 else "▶▶ 빨리감기 x%d") % int(absf(rate) / 60.0 + 0.5)
+		st = ("◀◀ 되감기 x%.0f" if hold_dir < 0 else ("▶▶ 빨리 흐름 x%.0f" if flowing else "▶▶ 빨리감기 x%.0f")) % (absf(rate) / 60.0 + 0.5)
 	elif is_past():
-		st = "◀ %.1f초 전 — 스페이스: 여기서 다시 흐르기" % behind
+		st = "◀ %.1f초 전 (멈춤) — 스페이스: 여기서 다시 흐르기" % behind
 	elif sim.is_time_frozen():
 		st = "❚❚ 멈춤"
-	var info := "%s   ·   기록 %.1f초 · %.0f MB   ·   Q 되감기 · W 빨리감기 · F 복원 붓 · T 복원 기준" % [st, n / 60.0, sim.get_history_bytes() / 1048576.0]
+	var info := "%s   ·   기록 %.1f초 · %.0f MB   ·   Q 되감기 · W 빨리감기(지금에서 = 빨리 흐름) · F 복원 붓 · T 복원 기준" % [st, n / 60.0, sim.get_history_bytes() / 1048576.0]
 	draw_string(font, Vector2(r.position.x, r.position.y + 36), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.9))
 	if msg_t > 0.0:
 		var a := minf(1.0, msg_t * 2.0)

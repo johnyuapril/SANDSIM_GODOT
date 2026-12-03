@@ -480,7 +480,7 @@ func _physics_process(_dt: float) -> void:
 		return
 	var c := _cell_at_mouse()
 	var inside := c.x >= 0 and c.y >= 0 and c.x < GW and c.y < GH
-	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and tlab.hold_dir == 0 and not tlab.dragging: sim.ignite(c.x, c.y, 3)
+	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and (tlab.hold_dir == 0 or tlab.flowing) and not tlab.dragging: sim.ignite(c.x, c.y, 3)
 	if inside and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): sim.paint(c.x, c.y, 3, M("water"))
 
 func _unhandled_input(ev: InputEvent) -> void:
