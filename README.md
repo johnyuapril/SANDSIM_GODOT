@@ -1,6 +1,9 @@
 # 모래 시뮬 C++ 엔진 (Godot 4.5 GDExtension)
 
 동굴 서바이벌 **v39**의 칸 시뮬레이션(모래·물·기름·산·용암·점액·기체·불·폭발·전기·반응)을 C++로 옮긴 Godot 확장입니다.
+
+> 이어서 작업하는 사람(또는 새 Claude 세션)은 먼저 [docs/HANDOFF.md](docs/HANDOFF.md)를 읽으세요.
+
 원본 JS와 **같은 난수 씨앗이면 칸 하나까지 똑같은 결과**가 나오고, 3~5배 빠릅니다.
 
 ## 폴더
@@ -13,6 +16,10 @@
 | `src/core/` | 엔진 코어 (Godot와 무관한 C++17). `sandsim.cpp`가 원본 `createSim`을 같은 순서로 옮긴 것 |
 | `src/gdext/` | Godot 노드 `SandWorld` |
 | `tests/` | 원본 JS와 비교하는 시나리오 14개와 실행기 |
+
+## 게임
+
+- `games/cave_riot/` — **동굴 난장**: PC 횡스크롤 액션(뛰고 쏘며 무너지는 동굴을 지나감). 그 폴더의 `project.godot`를 열어 F5. 자세한 건 그 폴더의 README.
 
 ## 실행
 
@@ -43,6 +50,8 @@ sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
 | `auto_draw`, `cell_size` | 노드가 스스로 그릴지, 칸 크기 |
 | `seed` | 난수 씨앗 (같은 씨앗 = 같은 결과) |
 
+- `view_rect`(Rect2i): 그릴 칸 범위. 비우면(크기 0) 전체. 큰 맵에서 화면에 보이는 곳만 그리면 그리기 비용이 크게 줄어듭니다.
+
 그 밖에 `get_cell`, `set_cell`, `counts()`, `material_info(id)`, `get_texture()`, `get_material_bytes()`(셰이더용 물질 번호), `set_tune("soot"|"smoke"|"fgas"|"tox"|"mode", 키, 값)`.
 
 ## 강체 (Godot 물리)
@@ -52,7 +61,7 @@ sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
 - `rigid_bodies = true`(기본)면 켜짐. 물리는 전용 공간에서 칸 1개 = `physics_scale`(기본 8)픽셀로 계산합니다 (Godot 물리는 너무 작은 몸체에서 불안정).
 - 몸체는 매 단계 칸 격자에 찍혔다가(물·모래를 밀어냄) 물리 계산 동안 빠집니다. 그래서 `get_cell`/`body_id_at`은 몸체 모양을 따로 봅니다.
 - 만들기: `add_barrel(x, y, 내용물)`, `add_crate(x, y, 내용물)`, `add_boulder(x, y, 반지름)`, `add_bridge(x0, x1, y)` (양 끝이 벽(단단한 칸)에 붙어야 함)
-- 건드리기: `hit(x, y, vx, vy, 피해)`(총알·칼 맞음), `press(x, y, 무게)`(밟기), 폭발은 자동으로 몸체를 밀고 기름통·가스통을 터뜨림
+- 건드리기: `hit(x, y, vx, vy, 피해)`(총알·칼 맞음), `press(x, y, 무게)`(밟기). 틱 사이(GDScript `_physics_process`)에 불러도 몸체 모양으로 찾아 맞습니다, 폭발은 자동으로 몸체를 밀고 기름통·가스통을 터뜨림
 - 보기: `get_body_count()`, `get_bodies()`(위치·각도·종류), `rigid_stats()`, `cell_to_global()`, `global_to_cell()`
 
 원본과 다른 점: Godot 핀 이음은 Box2D보다 물러서, 흔들다리는 (1) 물리 한 걸음마다 이음 위치를 다시 맞추고 (2) 이음이 붙어 있는 동안 판자를 6배 무겁게 계산합니다(받는 힘도 6배라 물에 뜨는 정도는 같음). 이음은 크게 벌어지거나, 조금 벌어진 채 0.5초 넘게 버티면 끊어집니다.
@@ -72,6 +81,30 @@ sim.exploded.connect(func(x, y, r, p): print("쾅", x, y))
 - 시험: `godot --headless --path project -s res://tests/bounce_test.gd` (6개)
 
 아직 안 한 것: 강체(통·바위)와 지형 사이 튕김은 Godot 물리의 몸체 재질값만 쓰고, 벽 재질별로는 아직 다르지 않습니다. 알갱이가 강체에 맞을 때 강체를 미는 것도 아직 없습니다.
+
+## 자연물 생성기 (NatureGen)
+
+원본에 없는 기능입니다. 바닥·절벽·바위·나무·물을 칸 세상에 **게임 중 실시간으로** 그립니다(C++ `src/core/naturegen.cpp`, Godot 클래스 `NatureGen`).
+
+```gdscript
+sim.materials_path = preload("res://naturegen/nature_mats.gd").merged_path("res://sandsim/data/materials_lab.json")  # 풀·잎·이끼·사암·짙은 바위를 덧붙인 표
+var ng := NatureGen.new()
+ng.attach(sim)                                   # sim.setup() 뒤에
+ng.generate("ground", {"seed": 3, "caves": 0.3})  # 그린 범위(Rect2i)를 돌려줌
+ng.generate("tree", {"x": 120, "kind": 1, "height": 40})
+ng.generate("water", {"fill": 0.8})               # 오목한 곳을 찾아 채움
+print(ng.last_ms())                               # 방금 걸린 시간
+```
+
+- 값 목록: `ng.params_info("tree")`(이름·범위·기본값), `ng.defaults(kind)`. 빠진 값은 기본값. 같은 값·같은 씨앗이면 같은 모양.
+- **바닥 이어 붙이기**: 잡음이 세상 가로 좌표(`ox` + 열) 기준이라 `x0`~`x1` 열 범위로 나눠 여러 프레임에 그려도 한 번에 그린 것과 같습니다.
+- **나무 모양**: 활엽수·덤불은 씨앗마다 수관 모양(둥근 돔·우산·길쭉한 달걀·여러 덩이)과 키·폭이 달라집니다. `vary`(0~1)로 차이의 크기를 정하고, 0이면 매번 같은 모양입니다.
+- **나무 자라기**: `grow`를 0→1로 올려 가며 부르면 떡잎 → 가는 묘목 → 나무 전체가 커지며 굵어지고 잎 덩어리가 하나씩 부풀어 자랍니다. 모양이 매번 바뀌므로 부르기 전에 `ng.erase_cells(지난 last_cells(), 밑동 y)`로 지웁니다.
+- **색**: 잎·줄기·풀·바위는 밝기 단계 물질(잎 5단계 등)을 빛 방향(왼쪽 위)과 그늘에 맞춰 골라 칠합니다. 이때 `y`(밑동 높이)는 처음 `surface_y(x)` 값으로 고정합니다.
+- **바위**: `y`를 주면 공중에 만들어지고, 받침이 없으면 무너짐(강체)으로 떨어집니다.
+- 걸린 시간(320×180, 릴리스): 바닥 전체 약 0.5ms, 나무·바위 하나 약 0.3ms.
+- 물질 표에 풀·잎 등이 없으면 비슷한 물질(흙벽·바위)로 대신 그리고 잎은 건너뜁니다.
+- 실험장: `project/nature_lab.tscn` (F6). 시험: `godot --headless --path project -s res://tools/nature_test.gd`
 
 ## 무기 (쏘기 도구)
 
