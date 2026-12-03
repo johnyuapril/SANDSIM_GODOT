@@ -12,7 +12,7 @@ const SCENES := ["불", "1 나무 한 조각 → 숲", "2 좁은 틈", "3 폭발
 	"액체", "6 물 붓기", "7 여러 액체", "8 용암과 물",
 	"연기", "9 모닥불 연기", "10 증기와 독가스",
 	"동굴", "11 횃불·화로·모닥불",
-	"시간", "12 부수고 태운 뒤 되감기"]
+	"시간", "12 부수고 태운 뒤 되감기", "16 나만 시간 밖(묶기)"]
 const GASES := ["smoke", "soot", "steam", "toxgas", "fgas", "fgas2", "acidgas", "frost", "fizz"]
 # 이름, 비침(투명도: 물 가장 맑음 > 산성 > 점액 > 독 > 기름 > 피 > 용암 불투명), 그리는 방식(pl_style)
 const LIQUIDS := [["water", 0.5, 0], ["oil", 0.12, 6], ["acid", 0.46, 1], ["slime", 0.26, 4], ["blood", 0.05, 3], ["poison", 0.16, 2], ["lava", 0.0, 5]]
@@ -155,6 +155,8 @@ var help: Label
 var on := true
 const BounceLab := preload("res://bounce_lab.gd")
 const TimeLab := preload("res://time_lab.gd")
+const OutOfTime := preload("res://out_of_time.gd")
+var oot: Node2D                  # 나만 시간 밖(주인공·몬스터·묶기)
 var tlab: Node2D                 # 시간 조작(되감기·복원 붓)
 var blab: Node2D                 # 반동 탭
 var tabs: TabContainer
@@ -218,6 +220,9 @@ func _ready() -> void:
 	tlab = TimeLab.new()
 	add_child(tlab)
 	tlab.setup(self, sim, sim.position, SC)
+	oot = OutOfTime.new()
+	add_child(oot)
+	oot.setup(self, sim, tlab)
 	_build_ui()
 	load_scene(1)
 
@@ -232,7 +237,7 @@ func _swap_fire() -> void:
 	_help()
 
 func _help() -> void:
-	help.text = "불꽃: %s (V로 바꾸기) · B: 실루엣만 %s\n왼쪽 클릭: 불 · 오른쪽 클릭: 물\nE: 폭발 · R: 다시 · 스페이스: 멈춤\nQ/W: 되감기·빨리감기 · F: 복원 붓 · T: 복원 기준" % ["새 판(v2)" if use_v2 else "이전 판", "켜짐" if sil else "꺼짐"]
+	help.text = "불꽃: %s (V로 바꾸기) · B: 실루엣만 %s\n왼쪽 클릭: 불 · 오른쪽 클릭: 물\nE: 폭발 · R: 다시 · 스페이스: 멈춤\nQ/W: 되감기·빨리감기 · F: 복원 붓 · T: 복원 기준\n16번(] 키): ←→ 이동 · ↑ 점프 · L 몬스터 묶기/풀기" % ["새 판(v2)" if use_v2 else "이전 판", "켜짐" if sil else "꺼짐"]
 
 func _build_ui() -> void:
 	var ui := CanvasLayer.new(); add_child(ui)
@@ -292,6 +297,7 @@ func _on_tab(t: int) -> void:
 	tlab.enabled = not bounce
 	if bounce: sim.history_clear()
 	if bounce: keepers = []
+	if bounce: oot.stop()
 	blab.activate(bounce)
 	if not bounce: load_scene(scene_no)
 	P("amb", 0.75 if bounce else 0.55)   # 반동 탭은 불빛 없이도 잘 보이게
@@ -314,6 +320,7 @@ func load_scene(n: int) -> void:
 	P("glow_max", 1.9 if n in [11, 13] else 1.6)
 	sim.clear()
 	tlab.reset()
+	if n != 16: oot.stop()
 	box(0, GH - 14, GW - 1, GH - 1, "rock")
 	box(0, 0, 3, GH - 1, "rock")
 	box(GW - 4, 0, GW - 1, GH - 1, "rock")
@@ -446,6 +453,19 @@ func load_scene(n: int) -> void:
 			sim.add_crate(225, 64)
 			sim.add_barrel(66, hg - 6, M("oil"))
 			sim.add_boulder(165, gy.call(165) - 6, 5)
+		16: # 나만 시간 밖: 왼쪽 언덕(주인공)과 오른쪽 언덕(몬스터) 사이 나무 다리, 아래는 용암.
+			# 다리를 태워 몬스터를 떨어뜨린 뒤 Q로 되감으면 몬스터도 같이 돌아옴. L로 묶어 두면 몬스터는 그대로, 다리만 돌아옴
+			var top := g - 30
+			box(4, top, 120, g, "rock")
+			box(4, top, 120, top + 3, "dirtwall")
+			box(180, top, GW - 5, g, "rock")
+			box(180, top, GW - 5, top + 3, "dirtwall")
+			box(121, g - 8, 179, g, "lava")
+			box(148, top + 3, 152, g - 9, "rock")   # 다리 가운데 기둥
+			box(121, top, 179, top + 2, "wood")
+			box(30, top - 40, 32, top - 1, "wood")   # 왼쪽 나무 한 그루
+			box(20, top - 50, 42, top - 40, "wood")
+			oot.spawn(Vector2(50, top), [Vector2(250, top)])
 		15: # 액체 모양 비교: 물·산성·독·피·점액·용암 웅덩이(깊이 40칸)
 			var names := ["water", "acid", "poison", "blood", "slime", "lava"]
 			for i in 6:
@@ -496,6 +516,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_0: load_scene(10)
 			KEY_MINUS: load_scene(11)
 			KEY_EQUAL: load_scene(12)
+			KEY_BRACKETRIGHT: load_scene(16)
 			KEY_R: load_scene(scene_no)
 			KEY_G: _set_on(not on)
 			KEY_V: _swap_fire()
