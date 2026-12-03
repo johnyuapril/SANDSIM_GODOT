@@ -120,6 +120,16 @@ public:
 	bool shatterSmall(const std::vector<int> &comp);
 	std::vector<int> counts() const;
 
+	// ---- 상태 저장·복원 (시간 되감기용, state.cpp) ----
+	// 고정 부분: 칸마다 같은 크기라 프레임끼리 XOR 차분이 잘 된다. 가변 부분: 입자·탄·폭발 대기열 등
+	size_t fixedSize() const;
+	void saveFixed(uint8_t *out) const;            // fixedSize() 바이트
+	void loadFixed(const uint8_t *in);
+	void saveVar(std::vector<uint8_t> &out) const;
+	bool loadVar(const uint8_t *&p, const uint8_t *end);
+	// 저장해 둔 고정 부분(ref)에서 원 안의 칸만 되돌림. 되돌린 칸 수
+	int restoreCells(const uint8_t *ref, int cx, int cy, int r, double prob = 1.0);
+
 	double rnd() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed / 4294967296.0; }
 	int rint(int a, int b) { return a + (int)std::floor(rnd() * (b - a + 1)); }
 

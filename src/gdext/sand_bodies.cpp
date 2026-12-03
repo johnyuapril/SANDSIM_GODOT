@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <cmath>
 #include <godot_cpp/classes/physics_server2d.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -878,3 +879,78 @@ void SandBodies::clear() {
 	for (SBody *B : list) { unstamp(*B); removeBody(B); }
 	floaters.clear();
 }
+
+// ---- 시간 되감기: 저장·복원 ----
+namespace {
+struct BW {
+	std::vector<uint8_t> &o;
+	template <class T> void v(const T &x) { const uint8_t *p = (const uint8_t *)&x; o.insert(o.end(), p, p + sizeof(T)); }
+	template <class T> void vec(const std::vector<T> &a) { v((uint32_t)a.size()); if (!a.empty()) { const uint8_t *p = (const uint8_t *)a.data(); o.insert(o.end(), p, p + a.size() * sizeof(T)); } }
+	void str(const std::string &s) { v((uint32_t)s.size()); o.insert(o.end(), s.begin(), s.end()); }
+};
+struct BR {
+	const uint8_t *&p; const uint8_t *e; bool ok = true;
+	template <class T> void v(T &x) { if (p + sizeof(T) > e) { ok = false; return; } memcpy(&x, p, sizeof(T)); p += sizeof(T); }
+	template <class T> void vec(std::vector<T> &a) { uint32_t n = 0; v(n); if (!ok || p + (size_t)n * sizeof(T) > e) { ok = false; a.clear(); return; } a.resize(n); if (n) memcpy(a.data(), p, (size_t)n * sizeof(T)); p += (size_t)n * sizeof(T); }
+	void str(std::string &s) { uint32_t n = 0; v(n); if (!ok || p + n > e) { ok = false; return; } s.assign((const char *)p, n); p += n; }
+};
+} // namespace
+
+void SandBodies::save(std::vector<uint8_t> &out) {
+	BW w{ out };
+	w.v((uint32_t)0x424f4431);   // 'BOD1'
+	w.v((uint32_t)bodies.size());
+	for (SBody *B : bodies) {
+		readState(*B);
+		w.str(B->kind); w.v(B->gw); w.v(B->gh); w.vec(B->m); w.vec(B->bu); w.vec(B->sh); w.vec(B->inner);
+		w.v(B->content); w.v(B->ox); w.v(B->oy); w.v(B->circle); w.v(B->ccx); w.v(B->ccy); w.v(B->cr); w.v(B->dens); w.v(B->fric); w.v(B->mk);
+		w.v(B->hasBoom); w.v(B->boom.r); w.v(B->boom.p); w.v(B->boom.hp); w.str(B->boom.name); w.str(B->boom.spill); w.v(B->boom.burn); w.v(B->boom.amount); w.v(B->boom.fuse);
+		w.v(B->n0); w.v(B->still); w.v(B->age); w.v(B->liftN); w.v(B->buried);
+		w.v(B->px); w.v(B->py); w.v(B->ang); w.v(B->vx); w.v(B->vy); w.v(B->w);
+	}
+}
+
+bool SandBodies::load(const uint8_t *&p, const uint8_t *end) {
+	// 지금 몸체를 모두 지우고(이음 포함) 저장된 것으로 다시 만든다
+	for (auto &J : joints) PS()->free_rid(J.j); joints.clear();
+	std::vector<SBody *> list = bodies;
+	for (SBody *B : list) { for (int k = 0; k < B->stN; k++) owner[B->st[k * 2]] = 0; B->stN = 0; removeBody(B); }
+	floaters.clear();
+	BR r{ p, end };
+	uint32_t tag = 0, n = 0; r.v(tag); if (tag != 0x424f4431) return false;
+	r.v(n);
+	for (uint32_t q = 0; q < n && r.ok; q++) {
+		SBody *B = new SBody();
+		r.str(B->kind); r.v(B->gw); r.v(B->gh); r.vec(B->m); r.vec(B->bu); r.vec(B->sh); r.vec(B->inner);
+		r.v(B->content); r.v(B->ox); r.v(B->oy); r.v(B->circle); r.v(B->ccx); r.v(B->ccy); r.v(B->cr); r.v(B->dens); r.v(B->fric); r.v(B->mk);
+		r.v(B->hasBoom); r.v(B->boom.r); r.v(B->boom.p); r.v(B->boom.hp); r.str(B->boom.name); r.str(B->boom.spill); r.v(B->boom.burn); r.v(B->boom.amount); r.v(B->boom.fuse);
+		r.v(B->n0); int still = 0, age = 0, liftN = 0; double buried = 0; r.v(still); r.v(age); r.v(liftN); r.v(buried);
+		double px = 0, py = 0, ang = 0, vx = 0, vy = 0, w = 0; r.v(px); r.v(py); r.v(ang); r.v(vx); r.v(vy); r.v(w);
+		if (!r.ok || B->m.size() != (size_t)B->gw * B->gh) { delete B; break; }
+		newBody(B, px, py, ang);
+		B->still = still; B->age = age; B->liftN = liftN; B->buried = buried; B->hasImpV = false;
+		setVel(*B, vx, vy); setAngVel(*B, w);
+	}
+	std::fill(tileBuilt.begin(), tileBuilt.end(), 0);
+	return r.ok;
+}
+
+void SandBodies::paint(uint8_t *rgba, uint8_t *view) {
+	for (SBody *B : bodies) {
+		const double c = std::cos(B->ang), s = std::sin(B->ang), r = std::hypot((double)B->gw, (double)B->gh) * 0.5 + std::hypot(B->ox - B->gw * 0.5, B->oy - B->gh * 0.5) + 2;
+		const int X0 = std::max(0, (int)(B->px - r)), X1 = std::min(W - 1, (int)(B->px + r)), Y0 = std::max(0, (int)(B->py - r)), Y1 = std::min(H - 1, (int)(B->py + r));
+		for (int y = Y0; y <= Y1; y++) for (int x = X0; x <= X1; x++) {
+			const double dx = x + 0.5 - B->px, dy = y + 0.5 - B->py; const int gx = (int)std::floor(c * dx + s * dy + B->ox), gy = (int)std::floor(-s * dx + c * dy + B->oy);
+			if (gx < 0 || gy < 0 || gx >= B->gw || gy >= B->gh) continue;
+			const int gg = gy * B->gw + gx, m = B->m[gg]; if (m == EMPTY) continue;
+			const auto &col = S->M.color[m]; const double k = 0.86 + B->sh[gg] / 255.0 * 0.28;
+			if (view) { uint8_t *v = view + ((size_t)y * W + x) * 4; v[0] = (uint8_t)m; v[1] = B->sh[gg]; v[2] = B->bu[gg] ? 200 : 0; v[3] = 255; }
+			if (!rgba) continue;
+			uint8_t *q = rgba + ((size_t)y * W + x) * 4;
+			q[0] = (uint8_t)std::min(255.0, col[0] * k); q[1] = (uint8_t)std::min(255.0, col[1] * k); q[2] = (uint8_t)std::min(255.0, col[2] * k); q[3] = 255;
+		}
+	}
+}
+void SandBodies::stampAll() { for (SBody *B : bodies) stamp(*B, false); }
+void SandBodies::dropStamps() { for (SBody *B : bodies) { for (int k = 0; k < B->stN; k++) owner[B->st[k * 2]] = 0; B->stN = 0; } }
+void SandBodies::setActive(bool on) { PS()->space_set_active(space, on); }

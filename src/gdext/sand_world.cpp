@@ -1,4 +1,5 @@
 #include "sand_world.h"
+#include <algorithm>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
@@ -41,6 +42,10 @@ bool SandWorld::setup() {
 	world->hookProjHit = [this](int x, int y, double vx, double vy, double dmg) { if (bodies) bodies->hit(x, y, vx, vy, dmg); };
 	world->hookExplode = [this](int x, int y, int r, double p) { if (bodies) bodies->onExplode(x, y, r, p); emit_signal("exploded", x, y, r, p); };
 	img_w = img_h = 0; image.unref();
+	view.resize((int64_t)world->W * world->H * 4);
+	view_img = Image::create_empty(world->W, world->H, false, Image::FORMAT_RGBA8);
+	view_tex = ImageTexture::create_from_image(view_img);
+	hist.clear(); origin.clear(); frozen = false;
 	upload();
 	return true;
 }
@@ -55,11 +60,13 @@ void SandWorld::_physics_process(double) {
 }
 // 한 틱: 덩어리 찍기 → 시뮬 RES번 → 무너짐 검사 → 그리기(덩어리가 찍힌 상태) → 덩어리 지우기·힘 → (Godot 물리 진행)
 void SandWorld::tick() {
+	if (frozen) return;
 	if (bodies) bodies->postStep();
 	if (running) for (int k = 0; k < world->RES; k++) world->step();
 	if (bodies) { if (collapse_on) bodies->collapse(); else world->broken.clear(); }
-	if (auto_draw) upload();
+	if (auto_draw) upload(); else if (view_on) update_view(false);   // auto_draw를 끄면 셰이더용 칸 정보만 갱신
 	if (bodies) bodies->preStep();
+	if (hist_on) record();
 }
 void SandWorld::_notification(int what) {
 	if (what == NOTIFICATION_EXIT_TREE) bodies.reset();
@@ -266,7 +273,80 @@ void SandWorld::upload() {
 			ftexture->update(fimage);
 		}
 	}
+	if (view_on) update_view(false);
 	queue_redraw();
+}
+
+// 셰이더용 칸 정보 그림 (덩어리가 찍혀 있을 때 부름)
+void SandWorld::update_view(bool) {
+	if (!world || view_img.is_null()) return;
+	uint8_t *v = view.ptrw(); const int S = world->S;
+	for (int i = 0; i < S; i++) {
+		uint8_t *q = v + (size_t)i * 4;
+		q[0] = world->mat[i]; q[1] = world->shade[i];
+		q[2] = (uint8_t)(world->burn[i] ? std::min(255, 140 + (int)world->fireT[i]) : 0);
+		q[3] = bodies && bodies->owner[i] ? 255 : 0;
+	}
+	for (auto &pt : world->particles) {   // 날아가는 알갱이(파편)도: A=128
+		const int x = (int)pt.x, y = (int)pt.y; if (x < 0 || y < 0 || x >= world->W || y >= world->H) continue;
+		uint8_t *q = v + ((size_t)y * world->W + x) * 4; q[0] = (uint8_t)pt.m; q[2] = pt.burn ? 200 : 0; q[3] = 128;
+	}
+	view_img->set_data(world->W, world->H, false, Image::FORMAT_RGBA8, view);
+	view_tex->update(view_img);
+}
+
+// ---- 시간 기록 ----
+void SandWorld::record() {
+	scratch.resize(world->fixedSize());
+	world->saveFixed(scratch.data());
+	std::vector<uint8_t> var; var.reserve(4096);
+	world->saveVar(var);
+	if (bodies) bodies->save(var);
+	hist.record(scratch.data(), scratch.size(), std::move(var));
+	if (origin.empty()) origin = scratch;
+}
+void SandWorld::load_current() {
+	if (hist.empty()) return;
+	world->loadFixed(hist.fixed());
+	const std::vector<uint8_t> &v = hist.var(); const uint8_t *p = v.data(), *e = p + v.size();
+	world->loadVar(p, e);
+	if (bodies) bodies->load(p, e);
+	// 보여 주기: 몸체를 잠깐 찍고 평소처럼 그린 뒤(엔진 자체 그림·효과 그대로), 찍기 전 상태로 되돌림
+	if (bodies) bodies->stampAll();
+	if (auto_draw) upload(); else if (view_on) update_view(false);
+	if (bodies) {
+		bodies->dropStamps();
+		world->loadFixed(hist.fixed());
+		const uint8_t *p2 = v.data(), *e2 = p2 + v.size();
+		world->loadVar(p2, e2);
+	}
+	queue_redraw();
+}
+void SandWorld::set_history_enabled(bool v) { hist_on = v; if (!v) { hist.clear(); if (frozen) set_time_frozen(false); } }
+int SandWorld::history_seek(int index) {
+	if (!world || hist.empty()) return -1;
+	if (!frozen) { frozen = true; if (bodies) bodies->setActive(false); }
+	if (index != hist.index()) { hist.seek(index); load_current(); }
+	return hist.index();
+}
+int SandWorld::history_step(int frames) { return hist.empty() ? -1 : history_seek(hist.index() + frames); }
+void SandWorld::history_resume() {
+	if (!frozen) return;
+	frozen = false; hist.truncate();
+	if (bodies) bodies->setActive(true);
+}
+void SandWorld::history_clear() { hist.clear(); if (frozen) { frozen = false; if (bodies) bodies->setActive(true); } }
+void SandWorld::set_time_frozen(bool v) {
+	if (v == frozen) return;
+	if (v) { frozen = true; if (bodies) bodies->setActive(false); }
+	else history_resume();
+}
+void SandWorld::history_mark_origin() { if (!world) return; origin.resize(world->fixedSize()); world->saveFixed(origin.data()); }
+void SandWorld::history_origin_from(int index) { if (hist.empty()) return; hist.fixedAt(index, origin); }
+int SandWorld::restore_area(int x, int y, int r, double prob) {
+	if (!world || origin.size() != world->fixedSize()) return 0;
+	touch();
+	return world->restoreCells(origin.data(), x, y, r, prob);
 }
 
 Ref<Image> SandWorld::render_image() { upload(); return image; }
@@ -278,20 +358,20 @@ void SandWorld::_draw() {
 }
 
 void SandWorld::step(int n) { if (world) for (int k = 0; k < n; k++) world->step(); }
-void SandWorld::clear() { if (bodies) bodies->clear(); if (world) world->clear(); }
-void SandWorld::set_cell(int x, int y, int m) { if (in_bounds(x, y) && valid_mat(m)) world->setCell(x, y, m); }
+void SandWorld::clear() { touch(); if (bodies) bodies->clear(); if (world) world->clear(); }
+void SandWorld::set_cell(int x, int y, int m) { touch(); if (in_bounds(x, y) && valid_mat(m)) world->setCell(x, y, m); }
 int SandWorld::get_cell(int x, int y) const {
 	if (!in_bounds(x, y)) return -1;
 	const int m = world->mat[y * world->W + x];
 	if (bodies && m == world->AIR) { int bm = -1; if (bodies->bodyAtGeom(x, y, &bm)) return bm; }   // 틱 사이에는 덩어리가 지워져 있으므로 모양으로 찾음
 	return m;
 }
-void SandWorld::paint(int x, int y, int r, int m, double prob) { if (world && valid_mat(m)) world->paint(x, y, r, m, prob); }
-void SandWorld::fill_rect(int x0, int y0, int x1, int y1, int m, double prob) { if (world && valid_mat(m)) world->rect(x0, y0, x1, y1, m, prob); }
-void SandWorld::explode(int x, int y, int r, double power) { if (world) world->explode(x, y, r, power); }
-void SandWorld::ignite(int x, int y, int r) { if (world) world->igniteArea(x, y, r); }
-int SandWorld::zap(int x, int y) { return world ? world->zap(x, y) : 0; }
-void SandWorld::shoot(double x, double y, double vx, double vy, int material, int max_bounces, int burn) { if (world && valid_mat(material)) world->shoot(x, y, vx, vy, material, max_bounces, burn); }
+void SandWorld::paint(int x, int y, int r, int m, double prob) { touch(); if (world && valid_mat(m)) world->paint(x, y, r, m, prob); }
+void SandWorld::fill_rect(int x0, int y0, int x1, int y1, int m, double prob) { touch(); if (world && valid_mat(m)) world->rect(x0, y0, x1, y1, m, prob); }
+void SandWorld::explode(int x, int y, int r, double power) { touch(); if (world) world->explode(x, y, r, power); }
+void SandWorld::ignite(int x, int y, int r) { touch(); if (world) world->igniteArea(x, y, r); }
+int SandWorld::zap(int x, int y) { touch(); return world ? world->zap(x, y) : 0; }
+void SandWorld::shoot(double x, double y, double vx, double vy, int material, int max_bounces, int burn) { touch(); if (world && valid_mat(material)) world->shoot(x, y, vx, vy, material, max_bounces, burn); }
 void SandWorld::set_bounce(int m, double e, double f) { if (world && valid_mat(m)) { world->BT.e[m] = e; world->BT.f[m] = f; } }
 void SandWorld::set_stain_bounce(int m, double e, double f) { if (world && valid_mat(m)) { world->BT.stainE[m] = e; world->BT.stainF[m] = f; } }
 Dictionary SandWorld::get_bounce(int m) const { Dictionary d; if (world && m >= 0 && m < world->M.N) { d["e"] = world->BT.e[m]; d["f"] = world->BT.f[m]; d["stain_e"] = world->BT.stainE[m]; d["stain_f"] = world->BT.stainF[m]; } return d; }
@@ -313,7 +393,7 @@ Array SandWorld::weapon_list() const {
 	}
 	return a;
 }
-bool SandWorld::fire(const String &weapon, double x, double y, double dx, double dy, double power, double size) {
+bool SandWorld::fire(const String &weapon, double x, double y, double dx, double dy, double power, double size) { touch();
 	if (!world) return false; CharString c = weapon.utf8(); const int wi = world->weaponIndex(std::string(c.get_data())); if (wi < 0) return false;
 	world->fire(wi, x, y, dx, dy, power, size); return true;
 }
@@ -455,11 +535,11 @@ Dictionary SandWorld::take_events() {
 	return d;
 }
 
-int SandWorld::add_barrel(int x, int y, int content, int radius) { if (!bodies || !valid_mat(content)) return 0; SBody *B = bodies->addBarrel(x, y, content, radius); return B ? B->id : 0; }
-int SandWorld::add_crate(int x, int y, int size) { if (!bodies) return 0; SBody *B = bodies->addCrate(x, y, size); return B ? B->id : 0; }
-int SandWorld::add_boulder(int x, int y, int radius, int material) { if (!bodies) return 0; SBody *B = bodies->addBoulder(x, y, radius, material); return B ? B->id : 0; }
-int SandWorld::add_bridge(int x0, int x1, int y) { if (!bodies) return 0; return (int)bodies->addBridge(x0, x1, y).size(); }
-void SandWorld::hit(int x, int y, double vx, double vy, double damage) { if (bodies) bodies->hit(x, y, vx, vy, damage); }
+int SandWorld::add_barrel(int x, int y, int content, int radius) { touch(); if (!bodies || !valid_mat(content)) return 0; SBody *B = bodies->addBarrel(x, y, content, radius); return B ? B->id : 0; }
+int SandWorld::add_crate(int x, int y, int size) { touch(); if (!bodies) return 0; SBody *B = bodies->addCrate(x, y, size); return B ? B->id : 0; }
+int SandWorld::add_boulder(int x, int y, int radius, int material) { touch(); if (!bodies) return 0; SBody *B = bodies->addBoulder(x, y, radius, material); return B ? B->id : 0; }
+int SandWorld::add_bridge(int x0, int x1, int y) { touch(); if (!bodies) return 0; return (int)bodies->addBridge(x0, x1, y).size(); }
+void SandWorld::hit(int x, int y, double vx, double vy, double damage) { touch(); if (bodies) bodies->hit(x, y, vx, vy, damage); }
 void SandWorld::press(double x, double y, double kg) { if (bodies) bodies->press(x, y, kg); }
 Dictionary SandWorld::rigid_stats() const {
 	Dictionary d; if (!bodies) return d;
@@ -607,5 +687,26 @@ void SandWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_tune", "group", "key"), &SandWorld::get_tune);
 	ClassDB::bind_method(D_METHOD("set_record_events", "on"), &SandWorld::set_record_events);
 	ClassDB::bind_method(D_METHOD("take_events"), &SandWorld::take_events);
+	ClassDB::bind_method(D_METHOD("set_history_enabled", "on"), &SandWorld::set_history_enabled);
+	ClassDB::bind_method(D_METHOD("get_history_enabled"), &SandWorld::get_history_enabled);
+	ClassDB::bind_method(D_METHOD("set_history_max_mb", "mb"), &SandWorld::set_history_max_mb);
+	ClassDB::bind_method(D_METHOD("get_history_max_mb"), &SandWorld::get_history_max_mb);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "history_enabled"), "set_history_enabled", "get_history_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "history_max_mb", PROPERTY_HINT_RANGE, "8,4096,1"), "set_history_max_mb", "get_history_max_mb");
+	ClassDB::bind_method(D_METHOD("get_history_length"), &SandWorld::get_history_length);
+	ClassDB::bind_method(D_METHOD("get_history_index"), &SandWorld::get_history_index);
+	ClassDB::bind_method(D_METHOD("get_history_dropped"), &SandWorld::get_history_dropped);
+	ClassDB::bind_method(D_METHOD("get_history_bytes"), &SandWorld::get_history_bytes);
+	ClassDB::bind_method(D_METHOD("history_seek", "index"), &SandWorld::history_seek);
+	ClassDB::bind_method(D_METHOD("history_step", "frames"), &SandWorld::history_step);
+	ClassDB::bind_method(D_METHOD("history_resume"), &SandWorld::history_resume);
+	ClassDB::bind_method(D_METHOD("history_clear"), &SandWorld::history_clear);
+	ClassDB::bind_method(D_METHOD("set_time_frozen", "on"), &SandWorld::set_time_frozen);
+	ClassDB::bind_method(D_METHOD("is_time_frozen"), &SandWorld::is_time_frozen);
+	ClassDB::bind_method(D_METHOD("history_mark_origin"), &SandWorld::history_mark_origin);
+	ClassDB::bind_method(D_METHOD("history_origin_from", "index"), &SandWorld::history_origin_from);
+	ClassDB::bind_method(D_METHOD("has_origin"), &SandWorld::has_origin);
+	ClassDB::bind_method(D_METHOD("restore_area", "x", "y", "radius", "prob"), &SandWorld::restore_area, DEFVAL(1.0));
+	ClassDB::bind_method(D_METHOD("get_view_texture"), &SandWorld::get_view_texture);
 	ADD_SIGNAL(MethodInfo("exploded", PropertyInfo(Variant::INT, "x"), PropertyInfo(Variant::INT, "y"), PropertyInfo(Variant::INT, "radius"), PropertyInfo(Variant::FLOAT, "power")));
 }
